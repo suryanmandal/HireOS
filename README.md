@@ -51,9 +51,16 @@ HireOS/
 ├── backend-node/          # Express + TypeScript gateway (Auth, KPIs, Jobs, Exports)
 ├── ai-service/            # FastAPI + LangGraph + LangChain + PostgreSQL pgvector
 ├── db/init.sql            # Relational + pgvector HNSW schema initialization
+├── docs/                  # Architecture, Design System, Security & API docs
 ├── docker-compose.yml     # pgvector/pg16 + ai-service + backend-node + frontend
 └── .env.example           # Environment template
 ```
+
+### Engineering & Design Documentation
+* [System Architecture & LangGraph Trade-Offs](docs/ARCHITECTURE.md)
+* [Design System & Accessibility Standards](docs/DESIGN_SYSTEM.md)
+* [AI Safety, Bias Guardrails & Security](docs/AI_SAFETY_AND_SECURITY.md)
+* [PostgreSQL Schema & API Contracts](docs/DATABASE_AND_API.md)
 
 ---
 
