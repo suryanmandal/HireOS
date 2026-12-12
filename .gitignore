@@ -1,0 +1,28 @@
+# Dependencies & Build Outputs
+node_modules/
+frontend/.next/
+frontend/out/
+backend-node/dist/
+ai-service/.venv/
+ai-service/__pycache__/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+**/*.tsbuildinfo
+
+# Environment & Secrets
+.env
+.env.local
+frontend/.env.local
+backend-node/.env
+ai-service/.env
+
+# Local Reference Archives & Internal Planning Docs (Excluded from GitHub)
+app refrence 1/
+app refrence 2/
+requirements/
+
+# Uploads & OS Artifacts
+uploads/
+.DS_Store
+*.log

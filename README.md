@@ -1,0 +1,152 @@
+# HireOS — Autonomous ATS & RAG HR Copilot
+
+**HireOS** is a decoupled full-stack recruiting and HR knowledge platform uniting an autonomous **LangGraph ATS Resume Screener** with a **PostgreSQL `pgvector` RAG HR Policy Copilot** inside an ultra-clean, **Pure White (`#FFFFFF`)** minimalist workspace.
+
+---
+
+## Architecture Overview
+
+```text
+┌──────────────────────────────────────────────────────────────────────────┐
+│                 Next.js 15 App Router Frontend (:3000)                   │
+│   / · /login · /dashboard · /screener · /copilot (Pure White UI)         │
+└───────────────┬──────────────────────────────────────────┬───────────────┘
+                │ Auth, RBAC, Jobs, Pipeline CRUD, Exports │ AI Screening & RAG
+                ▼                                          ▼
+┌───────────────────────────────┐        ┌─────────────────────────────────┐
+│ Node.js / Express API (:4000) │        │ Python FastAPI AI Engine (:8000)│
+│  • JWT + bcrypt RBAC          │        │  • LangGraph ATS StateGraph     │
+│  • Dashboard KPI Aggregations │        │    (recursion_limit=10)         │
+│  • Shortlist Invite Triggers  │        │  • Pydantic v2 Structured JSON  │
+│  • CSV / JSON Shortlist Export│        │  • OpenAI → Gemini Fallback     │
+└───────────────┬───────────────┘        │  • LCEL pgvector RAG Pipeline   │
+                │                        └────────────────┬────────────────┘
+                │                                         │
+                └──────────────────┬──────────────────────┘
+                                   ▼
+                ┌──────────────────────────────────────────┐
+                │    PostgreSQL 16 + pgvector (:5432)      │
+                │  users · jobs · candidates ·             │
+                │  policy_documents · policy_chunks (HNSW) │
+                └──────────────────────────────────────────┘
+```
+
+### Key Engineering Capabilities
+* **Resilient Multi-LLM Router (`ai-service/app/llm/router.py`):** Routes primary inference to OpenAI (`gpt-4o-mini`) and silently falls back to Google Gemini (`gemini-2.5-flash`) on rate limits (`429`) or timeouts. Returns standardized `{ error, code, retryable }` envelopes on upstream failure (or supports `DEMO_MODE=true` for offline previews).
+* **Deterministic LangGraph ATS Pipeline (`ai-service/app/graphs/ats_graph.py`):** `parse_resume` → `score_ats_fit` → `generate_gap_and_questions` bounded by `recursion_limit=10`, with conditional routing for invalid documents, prompt-injection delimiters, demographic PII redaction, canonical skill normalization, ATS parsability checks, and 5 tailored interview questions.
+* **PostgreSQL `pgvector` HR Policy Copilot (`ai-service/app/rag/`):** Chunks `.pdf` / `.docx` handbooks (`<= 10 MB`), generates `1536`-dim embeddings (OpenAI primary → Gemini fallback), indexes them with an HNSW cosine index in `policy_chunks`, and enforces zero-hallucination inline `[Filename, Page X]` citations.
+* **Automated Shortlisting & Exports (`backend-node/src/routes/candidates.ts`):** Candidates scoring `>= 75` are automatically flagged `Shortlisted` with a pre-drafted interview invitation email; recruiters can trigger invites and download formula-safe CSV/JSON ranked shortlists.
+
+---
+
+## Monorepo Structure
+
+```text
+HireOS/
+├── frontend/              # Next.js 15 (App Router), TypeScript, Tailwind CSS
+│   └── src/
+│       ├── app/           # /, /(auth)/login, /dashboard, /screener, /copilot
+│       ├── components/    # ui/ (AppShell, KpiCard, Badge, ModalDialog), ats/, rag/
+│       └── lib/           # Typed API client & domain interfaces
+├── backend-node/          # Express + TypeScript gateway (Auth, KPIs, Jobs, Exports)
+├── ai-service/            # FastAPI + LangGraph + LangChain + PostgreSQL pgvector
+├── db/init.sql            # Relational + pgvector HNSW schema initialization
+├── docker-compose.yml     # pgvector/pg16 + ai-service + backend-node + frontend
+└── .env.example           # Environment template
+```
+
+---
+
+## Quick Start (Docker Compose)
+
+1. **Configure environment variables:**
+   ```bash
+   cp .env.example .env
+   # Add your OPENAI_API_KEY and GEMINI_API_KEY (or set DEMO_MODE=true for offline evaluation)
+   ```
+
+2. **Start all services:**
+   ```bash
+   docker compose up --build
+   ```
+
+3. **Access the workspace:**
+   * **Web App:** `http://localhost:3000`
+   * **Node.js API:** `http://localhost:4000/health`
+   * **FastAPI AI Docs:** `http://localhost:8000/docs`
+
+### Seeded Workspace Accounts & Access Control
+* **Frictionless Role Entry:** By default (`ALLOW_GUEST_WORKSPACE=true`), visitors on `/` can immediately choose **Recruiter** or **Employee** mode without signing in. Set `ALLOW_GUEST_WORKSPACE=false` and `SEED_DEMO_DATA=false` in production to require authenticated JWT accounts.
+* **Seeded Demo Accounts (when `SEED_DEMO_DATA=true`):**
+  * **Recruiter (Full ATS + Policy Upload + Dashboard):** `recruiter@hireos.io` / `Recruiter123!`
+  * **Employee (HR Policy Copilot Q&A):** `employee@hireos.io` / `Employee123!`
+
+---
+
+## Local Development (Without Docker)
+
+Ensure PostgreSQL 16 with `pgvector` is running and initialized with `db/init.sql`.
+
+1. **Python AI Service (`ai-service/`):**
+   ```bash
+   cd ai-service
+   uv venv --python python3.11 .venv
+   uv pip install --python .venv/bin/python -r requirements.txt
+   .venv/bin/uvicorn app.main:app --reload --port 8000
+   ```
+
+2. **Node.js Gateway (`backend-node/`):**
+   ```bash
+   cd backend-node
+   npm install
+   npm run dev
+   ```
+
+3. **Next.js Frontend (`frontend/`):**
+   ```bash
+   cd frontend
+   npm install
+   npm run dev
+   ```
+
+---
+
+## API Reference
+
+### Node.js Gateway (`:4000`)
+| Method | Endpoint | Auth / Role | Description |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/auth/register` | Public | Register Recruiter or Employee account |
+| `POST` | `/api/auth/login` | Public | Authenticate and issue JWT |
+| `POST` | `/api/auth/guest` | Public (if enabled) | Issue guest workspace JWT (`ALLOW_GUEST_WORKSPACE=true`) |
+| `GET` | `/api/auth/me` | Authenticated | Return current user profile |
+| `GET` | `/api/dashboard/metrics` | Recruiter | Fetch KPI counts and average ATS score |
+| `GET`/`POST` | `/api/jobs` | Auth / Recruiter | List or create job requisitions |
+| `GET` | `/api/candidates` | Recruiter | Filter ranked candidate pipeline |
+| `PATCH` | `/api/candidates/:id/status` | Recruiter | Update candidate stage |
+| `POST` | `/api/candidates/:id/shortlist-invite` | Recruiter | Persist and trigger interview invite |
+| `GET` | `/api/candidates/export?format=csv\|json` | Recruiter | Download ranked candidate shortlist |
+
+### Python AI Service (`:8000`)
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/health` | Service, DB, primary/fallback LLM status |
+| `POST` | `/api/v1/ats/screen` | Multipart PDF/DOCX (`<= 10 MB`) or text ATS screening via LangGraph |
+| `POST` | `/api/v1/rag/ingest` | Chunk, embed (`1536`-dim), and upsert policy PDF/DOCX into `pgvector` |
+| `GET`/`DELETE` | `/api/v1/rag/documents` | List or remove indexed HR policy documents |
+| `POST` | `/api/v1/rag/query` | Hybrid cosine + lexical search returning `[Filename, Page X]` grounded answers |
+
+---
+
+## Verification & Testing
+
+```bash
+# 1. Node.js Type Check, Build & Vitest Integration Suite
+cd backend-node && npm run type-check && npm run build && npm test
+
+# 2. Python FastAPI, LangGraph & RAG Pytest Suite
+cd ai-service && .venv/bin/pytest -v
+
+# 3. Next.js TypeScript & Production Build
+cd frontend && npm run type-check && npm run build
+```
