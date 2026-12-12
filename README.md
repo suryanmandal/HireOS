@@ -82,11 +82,17 @@ HireOS/
    * **Node.js API:** `http://localhost:4000/health`
    * **FastAPI AI Docs:** `http://localhost:8000/docs`
 
-### Seeded Workspace Accounts & Access Control
+### Frictionless Role Entry & Seeded Accounts
 * **Frictionless Role Entry:** By default (`ALLOW_GUEST_WORKSPACE=true`), visitors on `/` can immediately choose **Recruiter** or **Employee** mode without signing in. Set `ALLOW_GUEST_WORKSPACE=false` and `SEED_DEMO_DATA=false` in production to require authenticated JWT accounts.
 * **Seeded Demo Accounts (when `SEED_DEMO_DATA=true`):**
   * **Recruiter (Full ATS + Policy Upload + Dashboard):** `recruiter@hireos.io` / `Recruiter123!`
   * **Employee (HR Policy Copilot Q&A):** `employee@hireos.io` / `Employee123!`
+
+### Deploying Frontend to Vercel
+Because HireOS is a multi-service repository, configure the Vercel project to build from the `frontend` directory:
+1. In **Vercel Project Settings → General → Root Directory**, set **`frontend`**.
+2. Set **Framework Preset** to **`Next.js`**.
+3. Add environment variables `NEXT_PUBLIC_NODE_API_URL` and `NEXT_PUBLIC_AI_API_URL` pointing to your hosted `backend-node` and `ai-service` URLs.
 
 ---
 
