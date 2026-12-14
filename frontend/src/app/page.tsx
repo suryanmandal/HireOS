@@ -14,7 +14,6 @@ import {
   Pause,
   Play,
   ShieldCheck,
-  Sparkles,
   UserCheck,
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
@@ -170,7 +169,7 @@ export default function HomePage() {
         {/* Full-Width 16:9 Looping Hero Section */}
         <section
           aria-label="Hero showcase"
-          className="relative w-full overflow-hidden border-b border-[#E5E7EB] bg-[#F9FAFB] min-h-[520px] md:aspect-video md:max-h-[760px] flex items-center"
+          className="relative w-full overflow-hidden border-b border-[#E5E7EB] bg-[#FFFFFF] min-h-[480px] md:aspect-video md:max-h-[760px] flex items-start"
         >
           <video
             ref={videoRef}
@@ -188,33 +187,22 @@ export default function HomePage() {
             <source src="/videos/hero-hireos.mp4" type="video/mp4" />
           </video>
 
-          {/* Directional pure-white scrim preserving right-side animation clarity */}
-          <div
-            aria-hidden="true"
-            className="absolute inset-0 bg-[#FFFFFF]/82 md:bg-transparent md:bg-gradient-to-r md:from-[#FFFFFF]/95 md:via-[#FFFFFF]/70 md:to-transparent"
-          />
-
-          <div className="relative z-10 mx-auto w-full max-w-[1200px] px-4 py-16 sm:px-8">
-            <div className="max-w-xl">
-              <div className="inline-flex items-center gap-2 rounded-full border border-[#E5E7EB] bg-[#FFFFFF]/95 px-3 py-1 text-[12px] font-medium text-[#4B5563]">
-                <Sparkles className="h-3.5 w-3.5 text-[#2563EB]" aria-hidden="true" />
-                <span>Autonomous ATS & PostgreSQL pgvector HR Copilot</span>
-              </div>
-
-              <h1 className="mt-5 text-[34px] leading-[42px] font-semibold tracking-[-0.025em] text-[#111827] sm:text-[44px] sm:leading-[52px]">
-                Minimalist recruiting intelligence and citation-backed HR policy answers.
+          <div className="relative z-10 mx-auto w-full max-w-[1200px] px-4 pt-10 pb-12 sm:px-8 sm:pt-14">
+            <div className="max-w-lg">
+              <h1 className="text-[32px] leading-[40px] font-semibold tracking-[-0.025em] text-[#111827] sm:text-[40px] sm:leading-[48px]">
+                Autonomous ATS &amp; HR Policy Copilot
               </h1>
 
-              <p className="mt-4 text-[16px] leading-[26px] text-[#4B5563]">
-                Start immediately without signing up—choose your Recruiter or Employee workspace below, or sign in anytime from the navbar to save your team profile.
+              <p className="mt-2.5 text-[15px] leading-[22px] text-[#4B5563]">
+                Screen resumes and query HR policies in seconds.
               </p>
 
-              <div className="mt-7 flex flex-wrap items-center gap-3">
+              <div className="mt-5 flex flex-wrap items-center gap-3">
                 <button
                   type="button"
                   disabled={enteringRole !== null}
                   onClick={() => void handleChooseRole("recruiter", "/dashboard")}
-                  className="inline-flex items-center gap-2 rounded-[6px] bg-[#18181B] px-5 py-2.5 text-[14px] font-medium text-[#FFFFFF] hover:bg-[#27272A] disabled:opacity-50 transition-colors"
+                  className="inline-flex items-center gap-2 rounded-[6px] bg-[#18181B] px-4 py-2 text-[14px] font-medium text-[#FFFFFF] hover:bg-[#27272A] disabled:opacity-50 transition-colors"
                 >
                   <Briefcase className="h-4 w-4" aria-hidden="true" />
                   <span>Enter as Recruiter</span>
@@ -225,18 +213,11 @@ export default function HomePage() {
                   type="button"
                   disabled={enteringRole !== null}
                   onClick={() => void handleChooseRole("employee", "/copilot")}
-                  className="inline-flex items-center gap-2 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] px-5 py-2.5 text-[14px] font-medium text-[#111827] hover:bg-[#F3F4F6] disabled:opacity-50 transition-colors"
+                  className="inline-flex items-center gap-2 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] px-4 py-2 text-[14px] font-medium text-[#111827] hover:bg-[#F3F4F6] disabled:opacity-50 transition-colors"
                 >
                   <UserCheck className="h-4 w-4 text-[#4B5563]" aria-hidden="true" />
                   <span>Enter as Employee</span>
                 </button>
-
-                <Link
-                  href="/login"
-                  className="inline-flex items-center gap-1.5 px-3 py-2.5 text-[13px] font-medium text-[#2563EB] hover:underline"
-                >
-                  <span>Optional: Sign in or create account</span>
-                </Link>
               </div>
             </div>
           </div>
