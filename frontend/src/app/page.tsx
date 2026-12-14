@@ -11,6 +11,8 @@ import {
   FileSearch,
   LogIn,
   LogOut,
+  Pause,
+  Play,
   ShieldCheck,
   Sparkles,
   UserCheck,
@@ -25,7 +27,9 @@ export default function HomePage() {
   const router = useRouter();
   const [roleModalOpen, setRoleModalOpen] = useState(false);
   const [enteringRole, setEnteringRole] = useState<UserRole | null>(null);
+  const [videoPlaying, setVideoPlaying] = useState(true);
   const hasPromptedRef = useRef(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     if (loading || hasPromptedRef.current) return;
@@ -35,6 +39,30 @@ export default function HomePage() {
       setRoleModalOpen(true);
     }
   }, [loading, user]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const prefersReducedMotion = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    if (prefersReducedMotion) {
+      video.pause();
+      setVideoPlaying(false);
+    }
+  }, []);
+
+  function toggleHeroVideo() {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) {
+      void video.play();
+      setVideoPlaying(true);
+    } else {
+      video.pause();
+      setVideoPlaying(false);
+    }
+  }
 
   async function handleChooseRole(role: UserRole, targetPath?: string) {
     setEnteringRole(role);
@@ -138,55 +166,112 @@ export default function HomePage() {
         </div>
       </header>
 
-      {/* Main Home Content */}
-      <main className="mx-auto max-w-[1200px] px-4 py-14 sm:px-8">
-        <section className="max-w-3xl">
-          <div className="inline-flex items-center gap-2 rounded-full border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-1 text-[12px] font-medium text-[#4B5563]">
-            <Sparkles className="h-3.5 w-3.5 text-[#2563EB]" aria-hidden="true" />
-            <span>Autonomous ATS & PostgreSQL pgvector HR Copilot</span>
+      <main>
+        {/* Full-Width 16:9 Looping Hero Section */}
+        <section
+          aria-label="Hero showcase"
+          className="relative w-full overflow-hidden border-b border-[#E5E7EB] bg-[#F9FAFB] min-h-[520px] md:aspect-video md:max-h-[760px] flex items-center"
+        >
+          <video
+            ref={videoRef}
+            autoPlay
+            muted
+            loop
+            playsInline
+            preload="auto"
+            width={1280}
+            height={720}
+            disablePictureInPicture
+            aria-hidden="true"
+            className="absolute inset-0 h-full w-full object-cover object-center"
+          >
+            <source src="/videos/hero-hireos.mp4" type="video/mp4" />
+          </video>
+
+          {/* Directional pure-white scrim preserving right-side animation clarity */}
+          <div
+            aria-hidden="true"
+            className="absolute inset-0 bg-[#FFFFFF]/82 md:bg-transparent md:bg-gradient-to-r md:from-[#FFFFFF]/95 md:via-[#FFFFFF]/70 md:to-transparent"
+          />
+
+          <div className="relative z-10 mx-auto w-full max-w-[1200px] px-4 py-16 sm:px-8">
+            <div className="max-w-xl">
+              <div className="inline-flex items-center gap-2 rounded-full border border-[#E5E7EB] bg-[#FFFFFF]/95 px-3 py-1 text-[12px] font-medium text-[#4B5563]">
+                <Sparkles className="h-3.5 w-3.5 text-[#2563EB]" aria-hidden="true" />
+                <span>Autonomous ATS & PostgreSQL pgvector HR Copilot</span>
+              </div>
+
+              <h1 className="mt-5 text-[34px] leading-[42px] font-semibold tracking-[-0.025em] text-[#111827] sm:text-[44px] sm:leading-[52px]">
+                Minimalist recruiting intelligence and citation-backed HR policy answers.
+              </h1>
+
+              <p className="mt-4 text-[16px] leading-[26px] text-[#4B5563]">
+                Start immediately without signing up—choose your Recruiter or Employee workspace below, or sign in anytime from the navbar to save your team profile.
+              </p>
+
+              <div className="mt-7 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  disabled={enteringRole !== null}
+                  onClick={() => void handleChooseRole("recruiter", "/dashboard")}
+                  className="inline-flex items-center gap-2 rounded-[6px] bg-[#18181B] px-5 py-2.5 text-[14px] font-medium text-[#FFFFFF] hover:bg-[#27272A] disabled:opacity-50 transition-colors"
+                >
+                  <Briefcase className="h-4 w-4" aria-hidden="true" />
+                  <span>Enter as Recruiter</span>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  disabled={enteringRole !== null}
+                  onClick={() => void handleChooseRole("employee", "/copilot")}
+                  className="inline-flex items-center gap-2 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] px-5 py-2.5 text-[14px] font-medium text-[#111827] hover:bg-[#F3F4F6] disabled:opacity-50 transition-colors"
+                >
+                  <UserCheck className="h-4 w-4 text-[#4B5563]" aria-hidden="true" />
+                  <span>Enter as Employee</span>
+                </button>
+
+                <Link
+                  href="/login"
+                  className="inline-flex items-center gap-1.5 px-3 py-2.5 text-[13px] font-medium text-[#2563EB] hover:underline"
+                >
+                  <span>Optional: Sign in or create account</span>
+                </Link>
+              </div>
+            </div>
           </div>
 
-          <h1 className="mt-5 text-[36px] leading-[44px] font-semibold tracking-[-0.025em] text-[#111827] sm:text-[42px] sm:leading-[50px]">
-            Minimalist recruiting intelligence and citation-backed HR policy answers.
-          </h1>
-
-          <p className="mt-4 text-[16px] leading-[26px] text-[#4B5563]">
-            Start immediately without signing up—choose your Recruiter or Employee workspace below, or sign in anytime from the navbar to save your team profile.
-          </p>
-
-          <div className="mt-7 flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              disabled={enteringRole !== null}
-              onClick={() => void handleChooseRole("recruiter", "/dashboard")}
-              className="inline-flex items-center gap-2 rounded-[6px] bg-[#18181B] px-5 py-2.5 text-[14px] font-medium text-[#FFFFFF] hover:bg-[#27272A] disabled:opacity-50 transition-colors"
-            >
-              <Briefcase className="h-4 w-4" aria-hidden="true" />
-              <span>Enter as Recruiter</span>
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
-              disabled={enteringRole !== null}
-              onClick={() => void handleChooseRole("employee", "/copilot")}
-              className="inline-flex items-center gap-2 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] px-5 py-2.5 text-[14px] font-medium text-[#111827] hover:bg-[#F3F4F6] disabled:opacity-50 transition-colors"
-            >
-              <UserCheck className="h-4 w-4 text-[#4B5563]" aria-hidden="true" />
-              <span>Enter as Employee</span>
-            </button>
-
-            <Link
-              href="/login"
-              className="inline-flex items-center gap-1.5 px-3 py-2.5 text-[13px] font-medium text-[#2563EB] hover:underline"
-            >
-              <span>Optional: Sign in or create account</span>
-            </Link>
-          </div>
+          {/* Accessible Playback Toggle */}
+          <button
+            type="button"
+            onClick={toggleHeroVideo}
+            aria-pressed={!videoPlaying}
+            aria-label={
+              videoPlaying
+                ? "Pause background showcase video"
+                : "Play background showcase video"
+            }
+            className="absolute bottom-4 right-4 z-10 inline-flex items-center gap-1.5 rounded-full border border-[#E5E7EB] bg-[#FFFFFF]/90 px-3 py-1.5 text-[12px] font-medium text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827] transition-colors"
+          >
+            {videoPlaying ? (
+              <>
+                <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Pause video</span>
+              </>
+            ) : (
+              <>
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Play video</span>
+              </>
+            )}
+          </button>
         </section>
 
         {/* Dedicated Role Workspaces Grid */}
-        <section aria-label="Workspace modules" className="mt-14 grid grid-cols-1 gap-6 md:grid-cols-2">
+        <section
+          aria-label="Workspace modules"
+          className="mx-auto max-w-[1200px] px-4 py-14 sm:px-8 grid grid-cols-1 gap-6 md:grid-cols-2"
+        >
           <article className="rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] p-6 flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between gap-2">
