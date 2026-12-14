@@ -169,7 +169,7 @@ export default function HomePage() {
         {/* Full-Width 16:9 Looping Hero Section */}
         <section
           aria-label="Hero showcase"
-          className="relative w-full overflow-hidden border-b border-[#E5E7EB] bg-[#FFFFFF] min-h-[480px] md:aspect-video md:max-h-[760px] flex items-start"
+          className="relative w-full overflow-hidden border-b border-[#E5E7EB] bg-[#FFFFFF] min-h-[480px] md:aspect-video md:max-h-[760px] flex items-center"
         >
           <video
             ref={videoRef}
@@ -187,7 +187,7 @@ export default function HomePage() {
             <source src="/videos/hero-hireos.mp4" type="video/mp4" />
           </video>
 
-          <div className="relative z-10 mx-auto w-full max-w-[1200px] px-4 pt-10 pb-12 sm:px-8 sm:pt-14">
+          <div className="relative z-10 mx-auto w-full max-w-[1200px] px-4 py-16 sm:px-8">
             <div className="max-w-lg">
               <h1 className="text-[32px] leading-[40px] font-semibold tracking-[-0.025em] text-[#111827] sm:text-[40px] sm:leading-[48px]">
                 Autonomous ATS &amp; HR Policy Copilot
