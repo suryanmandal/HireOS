@@ -8,6 +8,7 @@ import {
   BookOpen,
   Briefcase,
   CheckCircle2,
+  FileCheck2,
   FileSearch,
   LogIn,
   LogOut,
@@ -19,7 +20,7 @@ import {
 import { useAuth } from "@/components/auth/AuthProvider";
 import { Badge } from "@/components/ui/Badge";
 import { ModalDialog } from "@/components/ui/ModalDialog";
-import type { UserRole } from "@/lib/types";
+import { ROLE_HOME, ROLE_LABEL, type UserRole } from "@/lib/types";
 
 export default function HomePage() {
   const { user, loading, enterGuestMode, logout } = useAuth();
@@ -70,7 +71,7 @@ export default function HomePage() {
         await enterGuestMode(role);
       }
       setRoleModalOpen(false);
-      router.push(targetPath ?? (role === "recruiter" ? "/dashboard" : "/copilot"));
+      router.push(targetPath ?? ROLE_HOME[role]);
     } finally {
       setEnteringRole(null);
     }
@@ -108,6 +109,13 @@ export default function HomePage() {
               </button>
               <button
                 type="button"
+                onClick={() => void handleChooseRole("candidate", "/candidate")}
+                className="rounded-[6px] px-3 py-1.5 text-[13px] font-medium text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827] transition-colors"
+              >
+                My Resume Score
+              </button>
+              <button
+                type="button"
                 onClick={() =>
                   void handleChooseRole(
                     user?.role === "recruiter" ? "recruiter" : "employee",
@@ -141,11 +149,19 @@ export default function HomePage() {
               </>
             ) : (
               <>
-                <Badge tone={user.role === "recruiter" ? "interactive" : "neutral"}>
-                  {user.fullName} · {user.role}
+                <Badge
+                  tone={
+                    user.role === "recruiter"
+                      ? "interactive"
+                      : user.role === "candidate"
+                        ? "success"
+                        : "neutral"
+                  }
+                >
+                  {user.fullName} · {ROLE_LABEL[user.role]}
                 </Badge>
                 <Link
-                  href={user.role === "recruiter" ? "/dashboard" : "/copilot"}
+                  href={ROLE_HOME[user.role]}
                   className="inline-flex items-center gap-1.5 rounded-[6px] bg-[#18181B] px-3.5 py-1.5 text-[13px] font-medium text-[#FFFFFF] hover:bg-[#27272A] transition-colors"
                 >
                   <span>Open Workspace</span>
@@ -194,7 +210,7 @@ export default function HomePage() {
               </h1>
 
               <p className="mt-2.5 text-[15px] leading-[22px] text-[#4B5563]">
-                Screen resumes and query HR policies in seconds.
+                Screen resumes, check your own ATS score, and query HR policies in seconds.
               </p>
 
               <div className="mt-5 flex flex-wrap items-center gap-3">
@@ -207,6 +223,16 @@ export default function HomePage() {
                   <Briefcase className="h-4 w-4" aria-hidden="true" />
                   <span>Enter as Recruiter</span>
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  disabled={enteringRole !== null}
+                  onClick={() => void handleChooseRole("candidate", "/candidate")}
+                  className="inline-flex items-center gap-2 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] px-4 py-2 text-[14px] font-medium text-[#111827] hover:bg-[#F3F4F6] disabled:opacity-50 transition-colors"
+                >
+                  <FileCheck2 className="h-4 w-4 text-[#059669]" aria-hidden="true" />
+                  <span>Enter as Candidate</span>
                 </button>
 
                 <button
@@ -251,7 +277,7 @@ export default function HomePage() {
         {/* Dedicated Role Workspaces Grid */}
         <section
           aria-label="Workspace modules"
-          className="mx-auto max-w-[1200px] px-4 py-14 sm:px-8 grid grid-cols-1 gap-6 md:grid-cols-2"
+          className="mx-auto max-w-[1200px] px-4 py-14 sm:px-8 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3"
         >
           <article className="rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] p-6 flex flex-col justify-between">
             <div>
@@ -293,6 +319,43 @@ export default function HomePage() {
                 className="inline-flex items-center gap-1.5 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] px-3.5 py-2 text-[13px] font-medium text-[#111827] hover:bg-[#F3F4F6]"
               >
                 <span>Launch Screener</span>
+              </button>
+            </div>
+          </article>
+
+          <article className="rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] p-6 flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex h-9 w-9 items-center justify-center rounded-[6px] border border-[#E5E7EB] bg-[#F9FAFB] text-[#059669]">
+                  <FileCheck2 className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <Badge tone="success">Candidate Suite</Badge>
+              </div>
+              <h2 className="mt-4 text-[18px] font-semibold tracking-[-0.015em] text-[#111827]">
+                Candidate Resume ATS Score
+              </h2>
+              <p className="mt-2 text-[14px] leading-[22px] text-[#4B5563]">
+                Upload or paste your resume to get a Resume Health score on its own — then add a job description for a separate Job Fit score with matched and missing skills.
+              </p>
+              <ul className="mt-4 space-y-1.5 text-[13px] text-[#4B5563]">
+                <li className="flex items-center gap-2">
+                  <CheckCircle2 className="h-3.5 w-3.5 text-[#059669]" aria-hidden="true" />
+                  <span>Score breakdowns, formatting checks &amp; fixes by priority</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <CheckCircle2 className="h-3.5 w-3.5 text-[#059669]" aria-hidden="true" />
+                  <span>Recent scores kept locally to track improvement</span>
+                </li>
+              </ul>
+            </div>
+            <div className="mt-6 flex flex-wrap gap-2.5 border-t border-[#E5E7EB] pt-4">
+              <button
+                type="button"
+                onClick={() => void handleChooseRole("candidate", "/candidate")}
+                className="inline-flex items-center gap-1.5 rounded-[6px] bg-[#18181B] px-3.5 py-2 text-[13px] font-medium text-[#FFFFFF] hover:bg-[#27272A]"
+              >
+                <span>Check My Resume Score</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </div>
           </article>
@@ -361,6 +424,28 @@ export default function HomePage() {
                 </div>
                 <p className="mt-0.5 text-[13px] leading-[18px] text-[#4B5563]">
                   Open the ATS Resume Screener, Recruiter Dashboard, and Policy Knowledge Base manager.
+                </p>
+              </div>
+            </div>
+            <ArrowRight className="mt-2 h-4 w-4 shrink-0 text-[#4B5563]" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            disabled={enteringRole !== null}
+            onClick={() => void handleChooseRole("candidate", "/candidate")}
+            className="flex w-full items-start justify-between gap-4 rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] p-4 text-left hover:border-[#059669] hover:bg-[#F9FAFB] transition-colors disabled:opacity-50"
+          >
+            <div className="flex items-start gap-3">
+              <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-[6px] border border-[#E5E7EB] bg-[#F9FAFB] text-[#059669]">
+                <FileCheck2 className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div>
+                <div className="text-[14px] font-semibold text-[#111827]">
+                  I&apos;m a Candidate
+                </div>
+                <p className="mt-0.5 text-[13px] leading-[18px] text-[#4B5563]">
+                  Check your Resume Health score, and add a job description for a Job Fit score with prioritised fixes.
                 </p>
               </div>
             </div>

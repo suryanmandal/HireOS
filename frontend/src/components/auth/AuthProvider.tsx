@@ -14,11 +14,21 @@ import type { User, UserRole } from "@/lib/types";
 
 const GUEST_ROLE_KEY = "hireos_guest_role";
 
+const GUEST_FULL_NAMES: Record<UserRole, string> = {
+  recruiter: "Guest Recruiter",
+  employee: "Guest Employee",
+  candidate: "Guest Candidate",
+};
+
+function isUserRole(value: string | null): value is UserRole {
+  return value === "recruiter" || value === "employee" || value === "candidate";
+}
+
 function makeLocalGuestUser(role: UserRole): User {
   return {
     id: `guest-${role}`,
     email: `${role}-guest@hireos.io`,
-    fullName: role === "recruiter" ? "Guest Recruiter" : "Guest Employee",
+    fullName: GUEST_FULL_NAMES[role],
     role,
     isGuest: true,
     createdAt: new Date().toISOString(),
@@ -50,11 +60,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const token = getStoredToken();
     const savedGuestRole =
       typeof window !== "undefined"
-        ? (window.localStorage.getItem(GUEST_ROLE_KEY) as UserRole | null)
+        ? window.localStorage.getItem(GUEST_ROLE_KEY)
         : null;
 
     if (!token) {
-      if (savedGuestRole === "recruiter" || savedGuestRole === "employee") {
+      if (isUserRole(savedGuestRole)) {
         setUser(makeLocalGuestUser(savedGuestRole));
       }
       setLoading(false);
@@ -70,7 +80,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .catch(() => {
         if (!cancelled) {
           setStoredToken(null);
-          if (savedGuestRole === "recruiter" || savedGuestRole === "employee") {
+          if (isUserRole(savedGuestRole)) {
             setUser(makeLocalGuestUser(savedGuestRole));
           } else {
             setUser(null);

@@ -14,7 +14,7 @@ const registerSchema = z.object({
     .min(8, "Password must be at least 8 characters long")
     .max(128),
   fullName: z.string().trim().min(2, "Full name is required").max(120),
-  role: z.enum(["recruiter", "employee"]),
+  role: z.enum(["recruiter", "employee", "candidate"]),
 });
 
 const loginSchema = z.object({
@@ -23,7 +23,7 @@ const loginSchema = z.object({
 });
 
 const guestSchema = z.object({
-  role: z.enum(["recruiter", "employee"]),
+  role: z.enum(["recruiter", "employee", "candidate"]),
 });
 
 function toPublicUser(row: UserRecord): PublicUser {
@@ -164,7 +164,7 @@ export function createAuthRouter(db: QueryExecutor): Router {
         if (!parsed.success) {
           throw new AppError(
             422,
-            "Guest workspace role must be 'recruiter' or 'employee'",
+            "Guest workspace role must be 'recruiter', 'employee', or 'candidate'",
             "VALIDATION_ERROR",
             false,
           );
@@ -173,7 +173,12 @@ export function createAuthRouter(db: QueryExecutor): Router {
         const guestUser: PublicUser = {
           id: `guest-${role}`,
           email: `${role}-guest@hireos.io`,
-          fullName: role === "recruiter" ? "Guest Recruiter" : "Guest Employee",
+          fullName:
+            role === "recruiter"
+              ? "Guest Recruiter"
+              : role === "employee"
+                ? "Guest Employee"
+                : "Guest Candidate",
           role,
           isGuest: true,
           createdAt: new Date().toISOString(),

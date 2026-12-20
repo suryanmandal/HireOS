@@ -10,14 +10,22 @@ export function SkillGapMatrix({
   partial,
   missing,
   formattingChecks,
+  showSkills = true,
 }: {
   matched: string[];
   partial: string[];
   missing: string[];
   formattingChecks: AtsFormattingCheck[];
+  /**
+   * Hide the matched/partial/missing columns when skills were not compared
+   * against a job description (candidate resume-health-only analysis);
+   * formatting checks still render.
+   */
+  showSkills?: boolean;
 }) {
   return (
     <div className="space-y-4">
+      {showSkills && (
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
         <div className="rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] p-3.5">
           <h3 className="text-[13px] font-semibold text-[#111827] mb-2">
@@ -70,6 +78,7 @@ export function SkillGapMatrix({
           </div>
         </div>
       </div>
+      )}
 
       {formattingChecks.length > 0 && (
         <div className="rounded-[8px] border border-[#E5E7EB] bg-[#F9FAFB] p-4">

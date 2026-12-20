@@ -26,9 +26,24 @@ export async function ensureSchemaAndSeed(db: QueryExecutor = pool): Promise<voi
       email VARCHAR(255) NOT NULL UNIQUE,
       password_hash VARCHAR(255) NOT NULL,
       full_name VARCHAR(255) NOT NULL,
-      role VARCHAR(32) NOT NULL CHECK (role IN ('recruiter', 'employee')),
+      role VARCHAR(32) NOT NULL CONSTRAINT users_role_check CHECK (role IN ('recruiter', 'employee', 'candidate')),
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+  `);
+
+  // Idempotent migration for databases created before the 'candidate' role:
+  // CREATE TABLE IF NOT EXISTS above is a no-op there, so the old two-role
+  // CHECK would still reject candidate inserts. The original inline CHECK
+  // was auto-named users_role_check by PostgreSQL (fresh tables now name it
+  // explicitly), so drop-and-recreate under that name is safe to repeat on
+  // every startup. Mirrors db/migrations/001_candidate_role.sql.
+  await db.query(`
+    ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+  `);
+  await db.query(`
+    ALTER TABLE users
+      ADD CONSTRAINT users_role_check
+      CHECK (role IN ('recruiter', 'employee', 'candidate'));
   `);
 
   await db.query(`
@@ -119,13 +134,16 @@ export async function ensureSchemaAndSeed(db: QueryExecutor = pool): Promise<voi
     return;
   }
 
-  // Idempotent seed for demo Recruiter and Employee accounts
+  // Idempotent seed for demo Recruiter, Employee, and Candidate accounts.
+  // Only runs when SEED_DEMO_DATA is enabled (checked above); keep it off
+  // in production so these well-known demo credentials are never created.
   const existingUsers = await db.query<{ count: string }>(
     "SELECT COUNT(*)::text AS count FROM users",
   );
   if (Number(existingUsers.rows[0]?.count ?? 0) === 0) {
     const recruiterHash = await bcrypt.hash("Recruiter123!", 10);
     const employeeHash = await bcrypt.hash("Employee123!", 10);
+    const candidateHash = await bcrypt.hash("Candidate123!", 10);
 
     const recruiterRes = await db.query<{ id: string }>(
       `INSERT INTO users (email, password_hash, full_name, role)
@@ -139,6 +157,12 @@ export async function ensureSchemaAndSeed(db: QueryExecutor = pool): Promise<voi
        VALUES ($1, $2, $3, 'employee')
        ON CONFLICT (email) DO NOTHING`,
       ["employee@hireos.io", employeeHash, "Marcus Chen"],
+    );
+    await db.query(
+      `INSERT INTO users (email, password_hash, full_name, role)
+       VALUES ($1, $2, $3, 'candidate')
+       ON CONFLICT (email) DO NOTHING`,
+      ["candidate@hireos.io", candidateHash, "Priya Nair"],
     );
 
     const recruiterId = recruiterRes.rows[0]?.id ?? null;

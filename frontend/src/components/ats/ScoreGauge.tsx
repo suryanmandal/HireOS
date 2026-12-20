@@ -6,9 +6,16 @@ import { Badge } from "@/components/ui/Badge";
 export function ScoreGauge({
   score,
   status,
+  label = "ATS Alignment Score",
+  description = "Evaluated on normalized skills, experience tenure, and measurable impact.",
+  showAutoShortlistBadge = true,
 }: {
   score: number;
   status: string;
+  label?: string;
+  description?: string;
+  /** Recruiter screener only; candidate-facing scores hide this badge. */
+  showAutoShortlistBadge?: boolean;
 }) {
   const clamped = Math.max(0, Math.min(100, score));
   const radius = 44;
@@ -47,24 +54,22 @@ export function ScoreGauge({
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center">
           <span className="font-mono text-[28px] leading-[34px] font-semibold tracking-[-0.02em] text-[#111827]">
-            {clamped}
+            {Math.round(clamped)}
           </span>
           <span className="font-mono text-[11px] text-[#9CA3AF]">/ 100</span>
         </div>
       </div>
 
       <div>
-        <div className="text-[12px] font-medium text-[#4B5563]">
-          ATS Alignment Score
-        </div>
-        <div className="mt-1.5 flex items-center gap-2">
+        <div className="text-[12px] font-medium text-[#4B5563]">{label}</div>
+        <div className="mt-1.5 flex flex-wrap items-center gap-2">
           <Badge tone={badgeTone}>{status}</Badge>
-          {clamped >= 75 && (
+          {showAutoShortlistBadge && clamped >= 75 && (
             <Badge tone="success">Auto-Shortlist Eligible</Badge>
           )}
         </div>
         <p className="mt-2 text-[12px] leading-[18px] text-[#4B5563]">
-          Evaluated on normalized skills, experience tenure, and measurable impact.
+          {description}
         </p>
       </div>
     </div>

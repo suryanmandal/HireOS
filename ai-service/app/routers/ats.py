@@ -9,7 +9,13 @@ from app.config import get_settings
 from app.db import get_engine
 from app.errors import ApiError
 from app.graphs.ats_graph import run_ats_screening
-from app.schemas.ats import AtsFormattingCheck, AtsScreenResponse, InterviewQuestion
+from app.schemas.ats import (
+    AtsFormattingCheck,
+    AtsScreenResponse,
+    CandidateAnalyzeResponse,
+    InterviewQuestion,
+)
+from app.services.candidate_analysis import SCORING_VERSION, analyze_candidate_resume
 from app.services.document_parser import parse_document_bytes
 
 logger = logging.getLogger(__name__)
@@ -125,12 +131,20 @@ async def screen_resume(
     )
 
     profile = final_state.get("parsed_profile") or {}
+    candidate_analysis = analyze_candidate_resume(
+        resume_text=extracted_text,
+        target_role=job_title,
+        job_description=cleaned_jd,
+    )
     response = AtsScreenResponse(
         candidate_id=None,
         candidate_name=profile.get("candidate_name") or "Candidate",
         candidate_email=profile.get("candidate_email"),
         role_title=final_state.get("job_title", job_title),
         fit_score=int(final_state.get("fit_score", 0)),
+        resume_health_score=candidate_analysis.resume_health_score,
+        job_fit_score=int(final_state.get("fit_score", 0)),
+        scoring_version=SCORING_VERSION,
         status=final_state.get("status", "Review"),  # type: ignore[arg-type]
         auto_shortlisted=bool(final_state.get("auto_shortlisted", False)),
         matched_skills=list(final_state.get("matched_skills", [])),
@@ -161,3 +175,45 @@ async def screen_resume(
         )
 
     return response
+
+
+@router.post("/candidate-analyze", response_model=CandidateAnalyzeResponse)
+async def analyze_candidate(
+    job_title: str | None = Form(None, description="Optional target role title"),
+    target_role: str | None = Form(None, description="Alias for job_title"),
+    job_description: str | None = Form(
+        None, description="Optional job description; enables the Job Fit score"
+    ),
+    resume_text: str | None = Form(None, description="Optional plain resume text if file omitted"),
+    file: UploadFile | None = File(None, description="Candidate resume (.pdf or .docx, <= 10 MB)"),
+) -> CandidateAnalyzeResponse:
+    """Candidate-facing ATS check.
+
+    Deterministic and key-free: never calls an LLM and never persists the
+    resume. Resume Health is always returned; Job Fit only when a usable
+    job description is supplied.
+    """
+    settings = get_settings()
+    extracted_text = (resume_text or "").strip()
+
+    if file is not None:
+        raw_bytes = await file.read(settings.max_upload_mb * 1024 * 1024 + 1)
+        parsed_doc = parse_document_bytes(
+            file.filename,
+            raw_bytes,
+            max_upload_mb=settings.max_upload_mb,
+        )
+        extracted_text = parsed_doc.full_text
+    elif len(extracted_text) < 40:
+        raise ApiError(
+            400,
+            "Please upload a .pdf or .docx resume file (or paste at least 40 characters of resume text).",
+            code="MISSING_RESUME",
+            retryable=False,
+        )
+
+    return analyze_candidate_resume(
+        resume_text=extracted_text,
+        target_role=target_role or job_title,
+        job_description=job_description,
+    )

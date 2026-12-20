@@ -120,4 +120,96 @@ describe("HireOS Auth & Foundation API", () => {
       config.allowGuestWorkspace = true;
     }
   });
+
+  it("registers and guests candidate accounts, and keeps candidates out of recruiter-only routes", async () => {
+    const app = createApp(createFakeDb());
+
+    const regCandidate = await request(app).post("/api/auth/register").send({
+      email: "priya@hireos.io",
+      password: "Password123!",
+      fullName: "Priya Nair",
+      role: "candidate",
+    });
+    expect(regCandidate.status).toBe(201);
+    expect(regCandidate.body.token).toBeTruthy();
+    expect(regCandidate.body.user.role).toBe("candidate");
+    expect(regCandidate.body.user.email).toBe("priya@hireos.io");
+
+    const loginCandidate = await request(app).post("/api/auth/login").send({
+      email: "priya@hireos.io",
+      password: "Password123!",
+    });
+    expect(loginCandidate.status).toBe(200);
+    expect(loginCandidate.body.user.role).toBe("candidate");
+
+    const candidateMe = await request(app)
+      .get("/api/auth/me")
+      .set("Authorization", `Bearer ${loginCandidate.body.token}`);
+    expect(candidateMe.status).toBe(200);
+    expect(candidateMe.body.user.role).toBe("candidate");
+    expect(candidateMe.body.user.fullName).toBe("Priya Nair");
+
+    const guestCandidate = await request(app)
+      .post("/api/auth/guest")
+      .send({ role: "candidate" });
+    expect(guestCandidate.status).toBe(200);
+    expect(guestCandidate.body.user.isGuest).toBe(true);
+    expect(guestCandidate.body.user.role).toBe("candidate");
+    expect(guestCandidate.body.user.fullName).toBe("Guest Candidate");
+    expect(guestCandidate.body.user.email).toBe("candidate-guest@hireos.io");
+
+    const guestCandidateMe = await request(app)
+      .get("/api/auth/me")
+      .set("Authorization", `Bearer ${guestCandidate.body.token}`);
+    expect(guestCandidateMe.status).toBe(200);
+    expect(guestCandidateMe.body.user.role).toBe("candidate");
+    expect(guestCandidateMe.body.user.isGuest).toBe(true);
+
+    const invalidGuest = await request(app)
+      .post("/api/auth/guest")
+      .send({ role: "admin" });
+    expect(invalidGuest.status).toBe(422);
+    expect(invalidGuest.body.error).toBe(
+      "Guest workspace role must be 'recruiter', 'employee', or 'candidate'",
+    );
+
+    // Candidates may browse (active) jobs...
+    const candidateJobs = await request(app)
+      .get("/api/jobs")
+      .set("Authorization", `Bearer ${loginCandidate.body.token}`);
+    expect(candidateJobs.status).toBe(200);
+    expect(Array.isArray(candidateJobs.body.jobs)).toBe(true);
+
+    // ...but recruiter-only surfaces reject both registered and guest
+    // candidates with 403 FORBIDDEN_ROLE.
+    for (const token of [loginCandidate.body.token, guestCandidate.body.token]) {
+      const auth = { Authorization: `Bearer ${token}` };
+
+      const dashboard = await request(app)
+        .get("/api/dashboard/metrics")
+        .set(auth);
+      expect(dashboard.status).toBe(403);
+      expect(dashboard.body.code).toBe("FORBIDDEN_ROLE");
+
+      const candidates = await request(app).get("/api/candidates").set(auth);
+      expect(candidates.status).toBe(403);
+      expect(candidates.body.code).toBe("FORBIDDEN_ROLE");
+
+      const createJob = await request(app)
+        .post("/api/jobs")
+        .set(auth)
+        .send({
+          title: "Backend Engineer",
+          description: "Build and operate production Node.js services.",
+        });
+      expect(createJob.status).toBe(403);
+      expect(createJob.body.code).toBe("FORBIDDEN_ROLE");
+
+      const deleteJob = await request(app)
+        .delete("/api/jobs/00000000-0000-0000-0000-000000000000")
+        .set(auth);
+      expect(deleteJob.status).toBe(403);
+      expect(deleteJob.body.code).toBe("FORBIDDEN_ROLE");
+    }
+  });
 });
