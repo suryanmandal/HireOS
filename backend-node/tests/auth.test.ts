@@ -21,12 +21,14 @@ function createFakeDb(): QueryExecutor {
         return { rows: matches, rowCount: matches.length } as never;
       }
       if (normalized.startsWith("insert into users")) {
+        const hasId = normalized.includes("insert into users (id,");
+        const offset = hasId ? 1 : 0;
         const user: UserRecord = {
-          id: crypto.randomUUID(),
-          email: String(params[0]),
-          password_hash: String(params[1]),
-          full_name: String(params[2]),
-          role: params[3] as UserRecord["role"],
+          id: hasId ? String(params[0]) : crypto.randomUUID(),
+          email: String(params[offset]),
+          password_hash: String(params[offset + 1]),
+          full_name: String(params[offset + 2]),
+          role: params[offset + 3] as UserRecord["role"],
           created_at: new Date().toISOString(),
         };
         users.push(user);
@@ -156,7 +158,8 @@ describe("HireOS Auth & Foundation API", () => {
     expect(guestCandidate.body.user.isGuest).toBe(true);
     expect(guestCandidate.body.user.role).toBe("candidate");
     expect(guestCandidate.body.user.fullName).toBe("Guest Candidate");
-    expect(guestCandidate.body.user.email).toBe("candidate-guest@hireos.io");
+    expect(guestCandidate.body.user.email).toMatch(/^guest-.+@guest\.hireos\.io$/);
+    expect(guestCandidate.body.user.id).toMatch(/^[0-9a-f-]{36}$/);
 
     const guestCandidateMe = await request(app)
       .get("/api/auth/me")

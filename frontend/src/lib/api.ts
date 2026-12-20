@@ -8,6 +8,10 @@ import type {
   RagQueryResponse,
   AtsScreenResponse,
   CandidateAnalyzeResponse,
+  CandidateApplication,
+  Company,
+  RecruiterApplication,
+  SavedAnalysis,
   User,
   UserRole,
 } from "./types";
@@ -51,8 +55,9 @@ async function request<T>(
   baseUrl: string,
   path: string,
   init: RequestInit = {},
+  options: { auth?: boolean } = {},
 ): Promise<T> {
-  const token = getStoredToken();
+  const token = options.auth === false ? null : getStoredToken();
   const headers = new Headers(init.headers);
 
   if (!(init.body instanceof FormData) && !headers.has("Content-Type")) {
@@ -151,6 +156,7 @@ export const pipelineApi = {
     required_skills: string[];
     nice_to_have_skills?: string[];
     min_years_experience?: number;
+    companyId?: string;
   }): Promise<{ job: Job }> {
     return request<{ job: Job }>(NODE_API_URL, "/api/jobs", {
       method: "POST",
@@ -194,33 +200,185 @@ export const pipelineApi = {
     format: "csv" | "json",
     status?: string,
   ): Promise<void> {
-    const token = getStoredToken();
     const params = new URLSearchParams({ format });
     if (status && status !== "All") {
       params.set("status", status);
     }
-    const response = await fetch(
-      `${NODE_API_URL}/api/candidates/export?${params.toString()}`,
-      {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      },
+    await downloadFile(
+      `/api/candidates/export?${params.toString()}`,
+      `hireos_candidates_shortlist.${format}`,
     );
-    if (!response.ok) {
-      throw new ApiClientError(response.status, {
-        error: `Failed to export candidate shortlist (${response.status})`,
-        code: "EXPORT_FAILED",
-        retryable: response.status >= 500,
-      });
+  },
+};
+
+async function downloadFile(path: string, filename: string): Promise<void> {
+  const token = getStoredToken();
+  let response: Response;
+  try {
+    response = await fetch(`${NODE_API_URL}${path}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+  } catch {
+    throw new ApiClientError(503, {
+      error:
+        "Unable to reach HireOS backend service. Verify containers or local dev servers are running.",
+      code: "SERVICE_UNREACHABLE",
+      retryable: true,
+    });
+  }
+  if (!response.ok) {
+    let message = `Export failed (${response.status})`;
+    try {
+      const parsed = (await response.json()) as Partial<ApiErrorPayload>;
+      if (parsed.error) message = parsed.error;
+    } catch {
+      // keep default message
     }
-    const blob = await response.blob();
-    const url = window.URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `hireos_candidates_shortlist.${format}`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.URL.revokeObjectURL(url);
+    throw new ApiClientError(response.status, {
+      error: message,
+      code: "EXPORT_FAILED",
+      retryable: response.status >= 500,
+    });
+  }
+  const blob = await response.blob();
+  const url = window.URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(url);
+}
+
+export const companiesApi = {
+  list(): Promise<{ companies: Company[] }> {
+    return request<{ companies: Company[] }>(NODE_API_URL, "/api/companies");
+  },
+  create(name: string): Promise<{ company: Company }> {
+    return request<{ company: Company }>(NODE_API_URL, "/api/companies", {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    });
+  },
+};
+
+/** Public (no-auth) job lookup used by the shareable /apply/[jobId] page. */
+export const publicApi = {
+  getJob(jobId: string): Promise<{ job: Job }> {
+    return request<{ job: Job }>(
+      NODE_API_URL,
+      `/api/public/jobs/${encodeURIComponent(jobId)}`,
+      {},
+      { auth: false },
+    );
+  },
+};
+
+export interface SaveAnalysisPayload {
+  resumeFilename: string;
+  resumeText?: string;
+  targetRole?: string;
+  jobDescription?: string;
+  resumeHealthScore: number;
+  jobFitScore?: number | null;
+  analysis?: CandidateAnalyzeResponse;
+  consent: true;
+}
+
+export interface CreateApplicationPayload {
+  jobId: string;
+  resumeFilename: string;
+  resumeText?: string;
+  resumeHealthScore?: number;
+  jobFitScore?: number | null;
+  analysis?: CandidateAnalyzeResponse;
+  coverNote?: string;
+  consent: true;
+}
+
+export const candidateApi = {
+  saveAnalysis(
+    payload: SaveAnalysisPayload,
+  ): Promise<{ analysis: SavedAnalysis }> {
+    return request<{ analysis: SavedAnalysis }>(
+      NODE_API_URL,
+      "/api/candidate/analyses",
+      { method: "POST", body: JSON.stringify(payload) },
+    );
+  },
+  listAnalyses(): Promise<{ analyses: SavedAnalysis[] }> {
+    return request<{ analyses: SavedAnalysis[] }>(
+      NODE_API_URL,
+      "/api/candidate/analyses",
+    );
+  },
+  deleteAnalysis(analysisId: string): Promise<void> {
+    return request<void>(
+      NODE_API_URL,
+      `/api/candidate/analyses/${encodeURIComponent(analysisId)}`,
+      { method: "DELETE" },
+    );
+  },
+  createApplication(
+    payload: CreateApplicationPayload,
+  ): Promise<{ application: CandidateApplication }> {
+    return request<{ application: CandidateApplication }>(
+      NODE_API_URL,
+      "/api/candidate/applications",
+      { method: "POST", body: JSON.stringify(payload) },
+    );
+  },
+  listApplications(): Promise<{ applications: CandidateApplication[] }> {
+    return request<{ applications: CandidateApplication[] }>(
+      NODE_API_URL,
+      "/api/candidate/applications",
+    );
+  },
+  deleteApplication(applicationId: string): Promise<void> {
+    return request<void>(
+      NODE_API_URL,
+      `/api/candidate/applications/${encodeURIComponent(applicationId)}`,
+      { method: "DELETE" },
+    );
+  },
+  /** Deletes all of the signed-in candidate's saved analyses + applications. */
+  deleteMyData(): Promise<void> {
+    return request<void>(NODE_API_URL, "/api/candidate/data", {
+      method: "DELETE",
+    });
+  },
+};
+
+export const recruiterApi = {
+  listApplications(filters: {
+    jobId?: string;
+    stage?: string;
+  } = {}): Promise<{ applications: RecruiterApplication[] }> {
+    const params = new URLSearchParams();
+    if (filters.jobId) params.set("jobId", filters.jobId);
+    if (filters.stage) params.set("stage", filters.stage);
+    const query = params.toString();
+    return request<{ applications: RecruiterApplication[] }>(
+      NODE_API_URL,
+      `/api/recruiter/applications${query ? `?${query}` : ""}`,
+    );
+  },
+  updateApplication(
+    applicationId: string,
+    payload: { stage?: string; recruiterNotes?: string },
+  ): Promise<{ application: RecruiterApplication }> {
+    return request<{ application: RecruiterApplication }>(
+      NODE_API_URL,
+      `/api/recruiter/applications/${encodeURIComponent(applicationId)}`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+    );
+  },
+  downloadApplicationsExport(format: "csv" | "json"): Promise<void> {
+    return downloadFile(
+      `/api/recruiter/applications/export?format=${format}`,
+      `hireos_applications.${format}`,
+    );
   },
 };
 

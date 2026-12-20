@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
 import { config } from "../config.js";
 import type { QueryExecutor } from "../db/pool.js";
 import { requireAuth, signAuthToken } from "../middleware/auth.js";
+import { createRateLimiter } from "../middleware/rateLimit.js";
 import { AppError } from "../middleware/errorHandler.js";
 import type { PublicUser, UserRecord } from "../types/index.js";
 
@@ -38,9 +40,14 @@ function toPublicUser(row: UserRecord): PublicUser {
 
 export function createAuthRouter(db: QueryExecutor): Router {
   const router = Router();
+  // Credential endpoints are the brute-force / account-spam surface.
+  // One shared per-IP bucket across register/login/guest; the default
+  // limit (config.rateLimit.authMax) is high enough for normal use.
+  const authLimiter = createRateLimiter({ max: config.rateLimit.authMax });
 
   router.post(
     "/register",
+    authLimiter,
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const parsed = registerSchema.safeParse(req.body);
@@ -92,6 +99,7 @@ export function createAuthRouter(db: QueryExecutor): Router {
 
   router.post(
     "/login",
+    authLimiter,
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const parsed = loginSchema.safeParse(req.body);
@@ -150,7 +158,8 @@ export function createAuthRouter(db: QueryExecutor): Router {
 
   router.post(
     "/guest",
-    (req: Request, res: Response, next: NextFunction) => {
+    authLimiter,
+    async (req: Request, res: Response, next: NextFunction) => {
       try {
         if (!config.allowGuestWorkspace) {
           throw new AppError(
@@ -170,19 +179,46 @@ export function createAuthRouter(db: QueryExecutor): Router {
           );
         }
         const role = parsed.data.role;
-        const guestUser: PublicUser = {
-          id: `guest-${role}`,
-          email: `${role}-guest@hireos.io`,
-          fullName:
-            role === "recruiter"
-              ? "Guest Recruiter"
-              : role === "employee"
-                ? "Guest Employee"
-                : "Guest Candidate",
-          role,
-          isGuest: true,
-          createdAt: new Date().toISOString(),
-        };
+        const fullName =
+          role === "recruiter"
+            ? "Guest Recruiter"
+            : role === "employee"
+              ? "Guest Employee"
+              : "Guest Candidate";
+        // Persist an ephemeral guest user so this browser session can own
+        // analyses/applications/companies (public apply links, demo
+        // workspaces). The password hash is unusable for login. If the DB
+        // is unreachable, fall back to a synthetic subject that can browse
+        // and analyse but cannot save persisted data.
+        let guestUser: PublicUser;
+        try {
+          const guestId = randomUUID();
+          const inserted = await db.query<UserRecord>(
+            `INSERT INTO users (id, email, password_hash, full_name, role)
+             VALUES ($1, $2, $3, $4, $5)
+             RETURNING id, email, password_hash, full_name, role, created_at`,
+            [
+              guestId,
+              `guest-${guestId}@guest.hireos.io`,
+              `!guest-no-login-${guestId}`,
+              fullName,
+              role,
+            ],
+          );
+          guestUser = {
+            ...toPublicUser(inserted.rows[0]),
+            isGuest: true,
+          };
+        } catch {
+          guestUser = {
+            id: `guest-${role}`,
+            email: `${role}-guest@hireos.io`,
+            fullName,
+            role,
+            isGuest: true,
+            createdAt: new Date().toISOString(),
+          };
+        }
         const token = signAuthToken({
           sub: guestUser.id,
           email: guestUser.email,

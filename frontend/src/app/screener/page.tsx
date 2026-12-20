@@ -1,9 +1,12 @@
 "use client";
 
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
+  FileText,
+  Files,
+  X,
   Mail,
   Send,
   ShieldCheck,
@@ -16,6 +19,14 @@ import { ScoreGauge } from "@/components/ats/ScoreGauge";
 import { SkillGapMatrix } from "@/components/ats/SkillGapMatrix";
 import { aiApi, ApiClientError, pipelineApi } from "@/lib/api";
 import type { AtsScreenResponse, Job } from "@/lib/types";
+
+interface BulkResult {
+  fileName: string;
+  result: AtsScreenResponse | null;
+  error: string | null;
+}
+
+const BULK_MAX_BYTES = 10 * 1024 * 1024;
 
 export default function ScreenerPage() {
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -32,6 +43,18 @@ export default function ScreenerPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<AtsScreenResponse | null>(null);
+
+  // Bulk screening state
+  const [bulkMode, setBulkMode] = useState(false);
+  const [bulkFiles, setBulkFiles] = useState<File[]>([]);
+  const [bulkRunning, setBulkRunning] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState<{
+    done: number;
+    total: number;
+    currentFile: string | null;
+  } | null>(null);
+  const [bulkResults, setBulkResults] = useState<BulkResult[]>([]);
+  const bulkInputRef = useRef<HTMLInputElement>(null);
 
   const [inviteSubject, setInviteSubject] = useState("");
   const [inviteBody, setInviteBody] = useState("");
@@ -112,6 +135,83 @@ export default function ScreenerPage() {
     }
   }
 
+  function handleBulkFilesSelected(fileList: FileList | null) {
+    if (!fileList) return;
+    const accepted: File[] = [];
+    const rejected: string[] = [];
+    for (const candidate of Array.from(fileList)) {
+      const lower = candidate.name.toLowerCase();
+      if (!lower.endsWith(".pdf") && !lower.endsWith(".docx")) {
+        rejected.push(`${candidate.name} (only .pdf/.docx)`);
+      } else if (candidate.size > BULK_MAX_BYTES) {
+        rejected.push(`${candidate.name} (over 10 MB)`);
+      } else {
+        accepted.push(candidate);
+      }
+    }
+    setBulkFiles((prev) => [...prev, ...accepted]);
+    setError(
+      rejected.length > 0 ? `Skipped: ${rejected.join(", ")}` : null,
+    );
+  }
+
+  async function handleRunBulkScreening() {
+    setError(null);
+    if (bulkFiles.length === 0) {
+      setError("Add at least one resume (.pdf or .docx) for bulk screening.");
+      return;
+    }
+    if (jobDescription.trim().length < 20) {
+      setError("Add a job description (at least 20 characters) to screen against.");
+      return;
+    }
+    setBulkRunning(true);
+    setBulkResults([]);
+    const collected: BulkResult[] = [];
+    // Sequential on purpose: one AI screening at a time, with progress.
+    for (let i = 0; i < bulkFiles.length; i += 1) {
+      const bulkFile = bulkFiles[i];
+      setBulkProgress({
+        done: i,
+        total: bulkFiles.length,
+        currentFile: bulkFile.name,
+      });
+      try {
+        const formData = new FormData();
+        formData.append("job_title", jobTitle.trim());
+        formData.append("job_description", jobDescription.trim());
+        if (selectedJobId) formData.append("job_id", selectedJobId);
+        formData.append("persist", "true");
+        formData.append("file", bulkFile);
+        const data = await aiApi.screenResume(formData);
+        collected.push({ fileName: bulkFile.name, result: data, error: null });
+      } catch (err) {
+        collected.push({
+          fileName: bulkFile.name,
+          result: null,
+          error:
+            err instanceof ApiClientError
+              ? err.message
+              : "Screening failed for this file.",
+        });
+      }
+      setBulkResults([...collected]);
+      setBulkProgress({
+        done: i + 1,
+        total: bulkFiles.length,
+        currentFile: null,
+      });
+    }
+    setBulkRunning(false);
+  }
+
+  const rankedBulkResults = [...bulkResults].sort((a, b) => {
+    if (a.result && b.result) return b.result.fit_score - a.result.fit_score;
+    if (a.result) return -1;
+    if (b.result) return 1;
+    return 0;
+  });
+
   async function handleTriggerInvite() {
     if (!result) return;
     if (!result.candidate_id) {
@@ -159,7 +259,14 @@ export default function ScreenerPage() {
         {/* Left Pane: JD & Resume Inputs */}
         <section className="lg:col-span-5">
           <form
-            onSubmit={handleRunScreening}
+            onSubmit={(e) => {
+              if (bulkMode) {
+                e.preventDefault();
+                void handleRunBulkScreening();
+              } else {
+                void handleRunScreening(e);
+              }
+            }}
             className="rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] p-5 space-y-4"
           >
             <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-3">
@@ -167,6 +274,35 @@ export default function ScreenerPage() {
                 Screening Inputs
               </h2>
               <Badge tone="neutral">Max 10 MB</Badge>
+            </div>
+
+            <div
+              role="tablist"
+              aria-label="Screening mode"
+              className="inline-flex rounded-[6px] border border-[#E5E7EB] bg-[#F9FAFB] p-0.5"
+            >
+              {(
+                [
+                  { bulk: false, label: "Single resume" },
+                  { bulk: true, label: "Bulk (multiple files)" },
+                ] as const
+              ).map((mode) => (
+                <button
+                  key={mode.label}
+                  type="button"
+                  role="tab"
+                  aria-selected={bulkMode === mode.bulk}
+                  disabled={bulkRunning || submitting}
+                  onClick={() => setBulkMode(mode.bulk)}
+                  className={`rounded-[4px] px-3 py-1 text-[12px] font-medium transition-colors disabled:opacity-50 ${
+                    bulkMode === mode.bulk
+                      ? "bg-[#FFFFFF] text-[#111827] border border-[#E5E7EB]"
+                      : "text-[#4B5563] hover:text-[#111827] border border-transparent"
+                  }`}
+                >
+                  {mode.label}
+                </button>
+              ))}
             </div>
 
             {jobs.length > 0 && (
@@ -228,6 +364,104 @@ export default function ScreenerPage() {
               />
             </div>
 
+            {bulkMode ? (
+              <div>
+                <span className="mb-1.5 block text-[13px] font-medium text-[#111827]">
+                  Candidate Resumes (.pdf or .docx, max 10 MB each)
+                </span>
+                <div className="rounded-[8px] border border-dashed border-[#D1D5DB] bg-[#F9FAFB] p-5 text-center">
+                  <Files className="mx-auto h-5 w-5 text-[#4B5563]" aria-hidden="true" />
+                  <p className="mt-2 text-[13px] font-medium text-[#111827]">
+                    Add multiple resumes to screen against the job above
+                  </p>
+                  <button
+                    type="button"
+                    disabled={bulkRunning}
+                    onClick={() => bulkInputRef.current?.click()}
+                    className="mt-1 text-[12px] font-medium text-[#2563EB] hover:underline disabled:opacity-50"
+                  >
+                    browse from computer
+                  </button>
+                  <input
+                    ref={bulkInputRef}
+                    type="file"
+                    multiple
+                    accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    className="visually-hidden"
+                    aria-label="Select multiple resume files"
+                    onChange={(e) => {
+                      handleBulkFilesSelected(e.target.files);
+                      e.target.value = "";
+                    }}
+                  />
+                </div>
+                {bulkFiles.length > 0 && (
+                  <ul className="mt-3 space-y-1.5">
+                    {bulkFiles.map((bulkFile, idx) => (
+                      <li
+                        key={`${bulkFile.name}-${idx}`}
+                        className="flex items-center justify-between gap-3 rounded-[6px] border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-2"
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <FileText className="h-4 w-4 shrink-0 text-[#2563EB]" aria-hidden="true" />
+                          <span className="truncate text-[13px] text-[#111827]">
+                            {bulkFile.name}
+                          </span>
+                          <span className="shrink-0 font-mono text-[11px] text-[#4B5563]">
+                            {(bulkFile.size / 1024).toFixed(1)} KB
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          disabled={bulkRunning}
+                          onClick={() =>
+                            setBulkFiles((prev) =>
+                              prev.filter((_, i) => i !== idx),
+                            )
+                          }
+                          aria-label={`Remove ${bulkFile.name}`}
+                          className="shrink-0 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] p-1 text-[#4B5563] hover:text-[#DC2626] disabled:opacity-50"
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {bulkProgress && (
+                  <div className="mt-3" aria-live="polite">
+                    <p className="text-[13px] font-medium text-[#111827]">
+                      {bulkRunning
+                        ? `Screening ${Math.min(bulkProgress.done + 1, bulkProgress.total)} of ${bulkProgress.total}${
+                            bulkProgress.currentFile
+                              ? ` — ${bulkProgress.currentFile}`
+                              : ""
+                          }`
+                        : `Done: ${bulkProgress.done} of ${bulkProgress.total} screened`}
+                    </p>
+                    <div
+                      className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#E5E7EB]"
+                      role="progressbar"
+                      aria-label="Bulk screening progress"
+                      aria-valuenow={bulkProgress.done}
+                      aria-valuemin={0}
+                      aria-valuemax={bulkProgress.total}
+                    >
+                      <div
+                        className="h-full rounded-full bg-[#2563EB] transition-all duration-300"
+                        style={{
+                          width: `${
+                            bulkProgress.total > 0
+                              ? (bulkProgress.done / bulkProgress.total) * 100
+                              : 0
+                          }%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
             <div>
               <div className="flex items-center justify-between mb-2">
                 <span className="text-[12px] font-medium text-[#4B5563]">
@@ -259,7 +493,9 @@ export default function ScreenerPage() {
                 />
               )}
             </div>
+            )}
 
+            {!bulkMode && (
             <div>
               <label
                 htmlFor={emailInputId}
@@ -277,20 +513,121 @@ export default function ScreenerPage() {
                 className="w-full rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] px-3 py-2 text-[14px] text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#2563EB] focus:outline-none"
               />
             </div>
+            )}
 
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || bulkRunning}
               className="flex w-full items-center justify-center gap-2 rounded-[6px] bg-[#18181B] px-4 py-2.5 text-[14px] font-medium text-[#FFFFFF] hover:bg-[#27272A] disabled:opacity-50 transition-colors"
             >
               <Sparkles className="h-4 w-4" aria-hidden="true" />
-              <span>{submitting ? "Running LangGraph ATS..." : "Run ATS Screening"}</span>
+              <span>
+                {bulkMode
+                  ? bulkRunning
+                    ? `Screening ${bulkProgress ? `${Math.min(bulkProgress.done + 1, bulkProgress.total)}/${bulkProgress.total}` : ""}...`
+                    : `Run bulk screening (${bulkFiles.length} file${bulkFiles.length === 1 ? "" : "s"})`
+                  : submitting
+                    ? "Running LangGraph ATS..."
+                    : "Run ATS Screening"}
+              </span>
             </button>
           </form>
         </section>
 
         {/* Right Pane: Structured Evaluation & Automation */}
         <section className="lg:col-span-7">
+          {bulkResults.length > 0 && (
+            <div className="mb-5 rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] p-5">
+              <h2 className="text-[15px] font-semibold text-[#111827]">
+                Bulk results — ranked by fit score
+              </h2>
+              <p className="mt-1 text-[13px] text-[#4B5563]">
+                {bulkResults.filter((r) => r.result).length} screened
+                {bulkResults.some((r) => r.error)
+                  ? `, ${bulkResults.filter((r) => r.error).length} failed`
+                  : ""}
+                . Select a candidate to see the full evaluation below.
+              </p>
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full border-collapse text-left">
+                  <thead className="border-b border-[#E5E7EB] bg-[#F9FAFB]">
+                    <tr>
+                      <th scope="col" className="px-3 py-2 text-[12px] font-medium text-[#4B5563]">Rank / Candidate</th>
+                      <th scope="col" className="px-3 py-2 text-[12px] font-medium text-[#4B5563]">Fit</th>
+                      <th scope="col" className="px-3 py-2 text-[12px] font-medium text-[#4B5563]">Status</th>
+                      <th scope="col" className="px-3 py-2 text-[12px] font-medium text-[#4B5563]">Skills</th>
+                      <th scope="col" className="px-3 py-2 text-[12px] font-medium text-[#4B5563] text-right">Details</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E5E7EB]">
+                    {rankedBulkResults.map((entry, idx) =>
+                      entry.result ? (
+                        <tr key={`${entry.fileName}-${idx}`} className="hover:bg-[#F3F4F6]/60">
+                          <th scope="row" className="px-3 py-2.5 font-normal">
+                            <div className="text-[13px] font-medium text-[#111827]">
+                              <span className="mr-1.5 font-mono text-[11px] text-[#9CA3AF]">#{idx + 1}</span>
+                              {entry.result.candidate_name}
+                            </div>
+                            <div className="text-[11px] text-[#9CA3AF]">{entry.fileName}</div>
+                          </th>
+                          <td className="px-3 py-2.5">
+                            <Badge
+                              tone={
+                                entry.result.fit_score >= 75
+                                  ? "success"
+                                  : entry.result.fit_score >= 55
+                                    ? "warning"
+                                    : "danger"
+                              }
+                              mono
+                            >
+                              {entry.result.fit_score}/100
+                            </Badge>
+                          </td>
+                          <td className="px-3 py-2.5 text-[12px] text-[#4B5563]">
+                            {entry.result.status}
+                          </td>
+                          <td className="px-3 py-2.5 text-[12px] text-[#4B5563]">
+                            <span className="font-mono text-[#059669]">
+                              {entry.result.matched_skills.length} matched
+                            </span>
+                            <span className="mx-1 text-[#D1D5DB]">·</span>
+                            <span className="font-mono text-[#DC2626]">
+                              {entry.result.missing_skills.length} missing
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!entry.result) return;
+                                setResult(entry.result);
+                                setInviteSubject(entry.result.draft_invite_subject ?? "");
+                                setInviteBody(entry.result.draft_invite_body ?? "");
+                                setInviteSent(false);
+                              }}
+                              className="rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] px-2.5 py-1 text-[12px] font-medium text-[#2563EB] hover:bg-[#F3F4F6]"
+                            >
+                              Inspect
+                            </button>
+                          </td>
+                        </tr>
+                      ) : (
+                        <tr key={`${entry.fileName}-${idx}`} className="bg-[#FEF2F2]/50">
+                          <th scope="row" className="px-3 py-2.5 font-normal">
+                            <div className="text-[13px] font-medium text-[#111827]">{entry.fileName}</div>
+                          </th>
+                          <td colSpan={4} className="px-3 py-2.5 text-[12px] text-[#DC2626]">
+                            {entry.error ?? "Screening failed for this file."}
+                          </td>
+                        </tr>
+                      ),
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
           {!result ? (
             <div className="flex h-full min-h-[420px] flex-col items-center justify-center rounded-[8px] border border-[#E5E7EB] bg-[#F9FAFB] p-8 text-center">
               <Sparkles className="h-7 w-7 text-[#9CA3AF]" aria-hidden="true" />

@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useEffect, useId, useState } from "react";
+import React, { useCallback, useEffect, useId, useState } from "react";
 import {
   AlertCircle,
   Briefcase,
+  Building2,
   CheckCircle2,
   FileCheck2,
   History,
@@ -12,14 +13,19 @@ import {
   Trash2,
 } from "lucide-react";
 import { AppShell } from "@/components/ui/AppShell";
+import { useAuth } from "@/components/auth/AuthProvider";
 import { Badge, type BadgeTone } from "@/components/ui/Badge";
 import { ResumeUploader } from "@/components/ats/ResumeUploader";
 import { ScoreGauge } from "@/components/ats/ScoreGauge";
 import { SkillGapMatrix } from "@/components/ats/SkillGapMatrix";
-import { aiApi, ApiClientError } from "@/lib/api";
+import { aiApi, ApiClientError, candidateApi, pipelineApi } from "@/lib/api";
 import type {
+  ApplicationStage,
   CandidateAnalyzeResponse,
+  CandidateApplication,
   CandidateSuggestion,
+  Job,
+  SavedAnalysis,
   ScoreBreakdownEntry,
 } from "@/lib/types";
 
@@ -64,6 +70,35 @@ function scoreStatus(score: number): string {
   if (score >= 55) return "Developing";
   return "Needs work";
 }
+
+function stageTone(stage: ApplicationStage): BadgeTone {
+  switch (stage) {
+    case "Shortlisted":
+    case "Hired":
+      return "success";
+    case "Interview":
+    case "Screening":
+      return "interactive";
+    case "Rejected":
+    case "Withdrawn":
+      return "danger";
+    default:
+      return "neutral";
+  }
+}
+
+function formatDate(value?: string): string {
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? ""
+    : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+const CONSENT_SAVE_TEXT =
+  "I consent to HireOS saving this analysis — including my resume text, scores and the job description I provided — so I can revisit it later. I can delete it at any time.";
+const CONSENT_APPLY_TEXT =
+  "I consent to HireOS sharing my resume, scores and analysis with the recruiter for this role, and storing my application so I can track its stage. I can withdraw/delete it at any time.";
 
 function prettifyBreakdownKey(key: string): string {
   return key
@@ -180,6 +215,7 @@ function SuggestionsList({
 }
 
 export default function CandidatePage() {
+  const { user } = useAuth();
   const [file, setFile] = useState<File | null>(null);
   const [resumeText, setResumeText] = useState("");
   const [usePastedText, setUsePastedText] = useState(false);
@@ -190,6 +226,25 @@ export default function CandidatePage() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<CandidateAnalyzeResponse | null>(null);
   const [history, setHistory] = useState<ScoreHistoryEntry[]>([]);
+
+  // Snapshot of the inputs behind the latest analysis, so save/apply use
+  // exactly what was analysed even if the form is edited afterwards.
+  const [lastAnalysisMeta, setLastAnalysisMeta] = useState<{
+    resumeFilename: string;
+    resumeText?: string;
+    targetRole?: string;
+    jobDescription?: string;
+  } | null>(null);
+  const [saveConsent, setSaveConsent] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [savedAnalyses, setSavedAnalyses] = useState<SavedAnalysis[]>([]);
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [applications, setApplications] = useState<CandidateApplication[]>([]);
+  const [applyConsent, setApplyConsent] = useState(false);
+  const [applyingJobId, setApplyingJobId] = useState<string | null>(null);
+  const [dataError, setDataError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [deletingData, setDeletingData] = useState(false);
 
   const titleInputId = useId();
   const jdInputId = useId();
@@ -231,6 +286,178 @@ export default function CandidatePage() {
     setHistory([]);
   }
 
+  const loadCandidateData = useCallback(async () => {
+    const [analysesRes, applicationsRes, jobsRes] = await Promise.allSettled([
+      candidateApi.listAnalyses(),
+      candidateApi.listApplications(),
+      pipelineApi.listJobs(),
+    ]);
+    const failures: string[] = [];
+    if (analysesRes.status === "fulfilled") {
+      setSavedAnalyses(analysesRes.value.analyses);
+    } else {
+      failures.push("saved analyses");
+    }
+    if (applicationsRes.status === "fulfilled") {
+      setApplications(applicationsRes.value.applications);
+    } else {
+      failures.push("your applications");
+    }
+    if (jobsRes.status === "fulfilled") {
+      setJobs(jobsRes.value.jobs.filter((job) => job.status === "active"));
+    } else {
+      failures.push("open jobs");
+    }
+    setDataError(
+      failures.length > 0
+        ? `Couldn't load ${failures.join(", ")} from the backend. Your resume analysis above still works — check the backend is running and refresh.`
+        : null,
+    );
+  }, []);
+
+  // Reload once the (guest) candidate session/token is established.
+  const sessionKey = user ? `${user.id}:${user.role}` : "";
+  useEffect(() => {
+    if (user?.role === "candidate") void loadCandidateData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadCandidateData, sessionKey]);
+
+  function backendError(err: unknown, fallback: string): string {
+    if (err instanceof ApiClientError && err.code === "SERVICE_UNREACHABLE") {
+      return "We couldn't reach the HireOS backend, so nothing was saved. Make sure the backend is running and try again.";
+    }
+    return err instanceof ApiClientError ? err.message : fallback;
+  }
+
+  async function handleSaveAnalysis() {
+    if (!result || !result.is_valid_resume || !lastAnalysisMeta) return;
+    if (!saveConsent) {
+      setError("Please tick the consent box before saving this analysis.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await candidateApi.saveAnalysis({
+        resumeFilename: lastAnalysisMeta.resumeFilename,
+        resumeText: result.resume_text ?? lastAnalysisMeta.resumeText,
+        targetRole: lastAnalysisMeta.targetRole,
+        jobDescription: lastAnalysisMeta.jobDescription,
+        resumeHealthScore: result.resume_health_score,
+        jobFitScore: result.job_fit_score,
+        analysis: result,
+        consent: true,
+      });
+      setSavedAnalyses((prev) => [res.analysis, ...prev]);
+      setSaveConsent(false);
+      setNotice("Analysis saved. You can delete it any time below.");
+    } catch (err) {
+      setError(backendError(err, "Failed to save this analysis."));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDeleteAnalysis(analysisId: string) {
+    if (!window.confirm("Delete this saved analysis? This cannot be undone.")) {
+      return;
+    }
+    setError(null);
+    try {
+      await candidateApi.deleteAnalysis(analysisId);
+      setSavedAnalyses((prev) => prev.filter((a) => a.id !== analysisId));
+      setNotice("Saved analysis deleted.");
+    } catch (err) {
+      setError(backendError(err, "Failed to delete this analysis."));
+    }
+  }
+
+  async function handleApply(job: Job) {
+    setNotice(null);
+    if (!result || !result.is_valid_resume || !lastAnalysisMeta) {
+      setError(
+        "Analyse your resume first (top of this page), then apply — your latest analysis and resume are sent with the application.",
+      );
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    if (!applyConsent) {
+      setError("Please tick the consent box before applying.");
+      return;
+    }
+    setApplyingJobId(job.id);
+    setError(null);
+    try {
+      const res = await candidateApi.createApplication({
+        jobId: job.id,
+        resumeFilename: lastAnalysisMeta.resumeFilename,
+        resumeText: result.resume_text ?? lastAnalysisMeta.resumeText,
+        resumeHealthScore: result.resume_health_score,
+        jobFitScore: result.job_fit_score,
+        analysis: result,
+        consent: true,
+      });
+      setApplications((prev) => [
+        {
+          ...res.application,
+          job_title: res.application.job_title ?? job.title,
+          company_name: res.application.company_name ?? job.company_name,
+        },
+        ...prev,
+      ]);
+      setNotice(
+        `Application submitted for ${job.title}. Track its stage under "My applications" below.`,
+      );
+    } catch (err) {
+      setError(backendError(err, "Failed to submit your application."));
+    } finally {
+      setApplyingJobId(null);
+    }
+  }
+
+  async function handleWithdraw(application: CandidateApplication) {
+    if (
+      !window.confirm(
+        `Withdraw and delete your application for ${application.job_title ?? "this role"}? This cannot be undone.`,
+      )
+    ) {
+      return;
+    }
+    setError(null);
+    try {
+      await candidateApi.deleteApplication(application.id);
+      setApplications((prev) => prev.filter((a) => a.id !== application.id));
+      setNotice("Application withdrawn and deleted.");
+    } catch (err) {
+      setError(backendError(err, "Failed to withdraw this application."));
+    }
+  }
+
+  async function handleDeleteMyData() {
+    if (
+      !window.confirm(
+        "Delete all your saved analyses and applications from HireOS? This cannot be undone.",
+      )
+    ) {
+      return;
+    }
+    setDeletingData(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await candidateApi.deleteMyData();
+      setSavedAnalyses([]);
+      setApplications([]);
+      clearHistory();
+      setNotice("All your saved analyses and applications have been deleted.");
+    } catch (err) {
+      setError(backendError(err, "Failed to delete your data."));
+    } finally {
+      setDeletingData(false);
+    }
+  }
+
   async function handleAnalyse(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
@@ -267,6 +494,15 @@ export default function CandidatePage() {
 
       const data = await aiApi.analyzeCandidate(formData);
       setResult(data);
+      setSaveConsent(false);
+      setLastAnalysisMeta({
+        resumeFilename: usePastedText
+          ? "pasted-resume.txt"
+          : (file?.name ?? "resume"),
+        resumeText: usePastedText ? resumeText.trim() : undefined,
+        targetRole: jobTitle.trim() || undefined,
+        jobDescription: jobDescription.trim() || undefined,
+      });
       if (data.is_valid_resume) {
         recordHistory(data);
       }
@@ -303,6 +539,25 @@ export default function CandidatePage() {
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{error}</span>
+        </div>
+      )}
+
+      {notice && (
+        <div
+          role="status"
+          className="mb-5 flex items-start gap-2.5 rounded-[8px] border border-[#A7F3D0] bg-[#ECFDF5] px-4 py-3 text-[13px] text-[#059669]"
+        >
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{notice}</span>
+        </div>
+      )}
+      {dataError && (
+        <div
+          role="alert"
+          className="mb-5 flex items-start gap-2.5 rounded-[8px] border border-[#FDE68A] bg-[#FFFBEB] px-4 py-3 text-[13px] text-[#D97706]"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{dataError}</span>
         </div>
       )}
 
@@ -401,6 +656,11 @@ export default function CandidatePage() {
               <Sparkles className="h-4 w-4" aria-hidden="true" />
               <span>{submitting ? "Analysing your resume..." : "Analyse my resume"}</span>
             </button>
+            <p className="text-[12px] leading-[18px] text-[#9CA3AF]">
+              Analysing does not save anything. Your resume is only stored if
+              you tick the consent box and choose “Save analysis”, or when you
+              apply to a job.
+            </p>
           </form>
 
           {/* Local-only score history */}
@@ -749,10 +1009,322 @@ export default function CandidatePage() {
                 </h2>
                 <SuggestionsList suggestions={result.suggestions} />
               </div>
+
+              {/* Matched skill evidence */}
+              {result.matched_skill_evidence &&
+                result.matched_skill_evidence.length > 0 && (
+                  <div className="rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] p-5">
+                    <h2 className="text-[15px] font-semibold text-[#111827] mb-1">
+                      Matched skill evidence
+                    </h2>
+                    <p className="mb-3 text-[13px] text-[#4B5563]">
+                      Where each matched skill was found in your resume.
+                    </p>
+                    <ul className="space-y-2.5">
+                      {result.matched_skill_evidence.map((item, idx) => (
+                        <li
+                          key={`${item.skill}-${idx}`}
+                          className="rounded-[6px] border border-[#E5E7EB] bg-[#F9FAFB] p-3.5"
+                        >
+                          <Badge tone="success">{item.skill}</Badge>
+                          <p className="mt-1.5 text-[13px] leading-[20px] text-[#4B5563]">
+                            {item.evidence}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+              {/* Save analysis (consent-gated) */}
+              <div className="rounded-[8px] border border-[#E5E7EB] bg-[#F9FAFB] p-5">
+                <h2 className="text-[15px] font-semibold text-[#111827]">
+                  Save this analysis
+                </h2>
+                <p className="mt-1 text-[13px] leading-[20px] text-[#4B5563]">
+                  Nothing has been saved yet. Saving stores this analysis on
+                  your account so you can revisit it below.
+                </p>
+                <label className="mt-3 flex cursor-pointer items-start gap-2.5 text-[13px] leading-[20px] text-[#4B5563]">
+                  <input
+                    type="checkbox"
+                    checked={saveConsent}
+                    onChange={(e) => setSaveConsent(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 accent-[#18181B]"
+                  />
+                  <span>{CONSENT_SAVE_TEXT}</span>
+                </label>
+                <button
+                  type="button"
+                  disabled={saving || !saveConsent}
+                  onClick={() => void handleSaveAnalysis()}
+                  className="mt-3 inline-flex items-center gap-2 rounded-[6px] bg-[#18181B] px-4 py-2 text-[13px] font-medium text-[#FFFFFF] hover:bg-[#27272A] disabled:opacity-50"
+                >
+                  <span>{saving ? "Saving..." : "Save analysis"}</span>
+                </button>
+              </div>
             </div>
           )}
         </section>
       </div>
+
+      {/* Browse open jobs + apply with latest analysis */}
+      <section aria-label="Open jobs" className="mt-8">
+        <h2 className="text-[18px] leading-[26px] font-semibold tracking-[-0.015em] text-[#111827]">
+          Open jobs
+        </h2>
+        <p className="mt-1 text-[13px] leading-[20px] text-[#4B5563]">
+          {result && result.is_valid_resume
+            ? `Applying sends your latest analysis (Resume Health ${Math.round(result.resume_health_score)}${
+                result.job_fit_score === null
+                  ? ", no job-fit score — analyse with a job description first for one"
+                  : `, Job Fit ${Math.round(result.job_fit_score)}`
+              }) and resume to the recruiter.`
+            : "Analyse your resume above first — applying sends your latest analysis and resume to the recruiter."}
+        </p>
+        <label className="mt-3 flex max-w-2xl cursor-pointer items-start gap-2.5 text-[13px] leading-[20px] text-[#4B5563]">
+          <input
+            type="checkbox"
+            checked={applyConsent}
+            onChange={(e) => setApplyConsent(e.target.checked)}
+            className="mt-0.5 h-4 w-4 shrink-0 accent-[#18181B]"
+          />
+          <span>{CONSENT_APPLY_TEXT}</span>
+        </label>
+
+        {jobs.length === 0 ? (
+          <div className="mt-4 rounded-[8px] border border-[#E5E7EB] bg-[#F9FAFB] p-6 text-center text-[14px] text-[#4B5563]">
+            No active job roles right now. Check back soon.
+          </div>
+        ) : (
+          <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {jobs.map((job) => {
+              const alreadyApplied = applications.some(
+                (a) => a.job_id === job.id && a.stage !== "Withdrawn",
+              );
+              return (
+                <article
+                  key={job.id}
+                  className="flex flex-col justify-between rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] p-4"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="text-[15px] leading-[22px] font-semibold tracking-[-0.01em] text-[#111827]">
+                        {job.title}
+                      </h3>
+                      <Badge tone="success">{job.status}</Badge>
+                    </div>
+                    <p className="mt-1 flex items-center gap-1 text-[12px] text-[#4B5563]">
+                      <Building2 className="h-3.5 w-3.5 text-[#9CA3AF]" aria-hidden="true" />
+                      <span>
+                        {job.company_name ? `${job.company_name} · ` : ""}
+                        {job.department} · {job.location}
+                      </span>
+                    </p>
+                    <p className="mt-2.5 line-clamp-3 text-[13px] leading-[20px] text-[#4B5563]">
+                      {job.description}
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {(job.required_skills ?? []).slice(0, 5).map((skill) => (
+                        <Badge key={skill} tone="neutral">
+                          {skill}
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="mt-4 flex flex-wrap gap-2 border-t border-[#E5E7EB] pt-3">
+                    <button
+                      type="button"
+                      disabled={applyingJobId === job.id || alreadyApplied}
+                      onClick={() => void handleApply(job)}
+                      className="inline-flex items-center gap-1.5 rounded-[6px] bg-[#18181B] px-3.5 py-2 text-[13px] font-medium text-[#FFFFFF] hover:bg-[#27272A] disabled:opacity-50"
+                    >
+                      <span>
+                        {alreadyApplied
+                          ? "Applied"
+                          : applyingJobId === job.id
+                            ? "Applying..."
+                            : "Apply with my latest analysis"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setJobTitle(job.title);
+                        setJobDescription(job.description);
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                        setNotice(
+                          `Job description for ${job.title} loaded above — analyse again to get a job-fit score for this role before applying.`,
+                        );
+                      }}
+                      className="inline-flex items-center rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] px-3 py-2 text-[13px] font-medium text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827]"
+                    >
+                      Score me for this job first
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* My applications + saved analyses */}
+      <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <section
+          aria-label="My applications"
+          className="rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] p-5"
+        >
+          <h2 className="text-[15px] font-semibold text-[#111827]">
+            My applications
+          </h2>
+          {applications.length === 0 ? (
+            <p className="mt-2 text-[13px] leading-[20px] text-[#4B5563]">
+              You haven&apos;t applied to any roles yet. Analyse your resume,
+              then apply to an open job above.
+            </p>
+          ) : (
+            <ul className="mt-3 divide-y divide-[#E5E7EB]">
+              {applications.map((application) => (
+                <li key={application.id} className="py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-[14px] font-medium text-[#111827]">
+                        {application.job_title ?? "Role"}
+                      </p>
+                      <p className="text-[12px] text-[#9CA3AF]">
+                        {application.company_name
+                          ? `${application.company_name} · `
+                          : ""}
+                        {formatDate(application.created_at)}
+                      </p>
+                    </div>
+                    <Badge tone={stageTone(application.stage)}>
+                      {application.stage}
+                    </Badge>
+                  </div>
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    {application.resume_health_score != null && (
+                      <Badge tone="neutral" mono>
+                        Health {Math.round(application.resume_health_score)}
+                      </Badge>
+                    )}
+                    <Badge
+                      tone={
+                        application.job_fit_score == null
+                          ? "neutral"
+                          : "interactive"
+                      }
+                      mono
+                    >
+                      {application.job_fit_score == null
+                        ? "Fit —"
+                        : `Fit ${Math.round(application.job_fit_score)}`}
+                    </Badge>
+                    <button
+                      type="button"
+                      onClick={() => void handleWithdraw(application)}
+                      className="ml-auto inline-flex items-center gap-1 text-[12px] font-medium text-[#4B5563] hover:text-[#DC2626]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Withdraw / delete</span>
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section
+          aria-label="Saved analyses"
+          className="rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] p-5"
+        >
+          <h2 className="text-[15px] font-semibold text-[#111827]">
+            Saved analyses
+          </h2>
+          {savedAnalyses.length === 0 ? (
+            <p className="mt-2 text-[13px] leading-[20px] text-[#4B5563]">
+              No saved analyses. Run an analysis and save it with your consent
+              to see it here.
+            </p>
+          ) : (
+            <ul className="mt-3 divide-y divide-[#E5E7EB]">
+              {savedAnalyses.map((analysis) => (
+                <li key={analysis.id} className="py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-[14px] font-medium text-[#111827]">
+                        {analysis.target_role?.trim() ||
+                          analysis.resume_filename ||
+                          "Resume analysis"}
+                      </p>
+                      <p className="text-[12px] text-[#9CA3AF]">
+                        {analysis.resume_filename
+                          ? `${analysis.resume_filename} · `
+                          : ""}
+                        {formatDate(analysis.created_at)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteAnalysis(analysis.id)}
+                      className="inline-flex items-center gap-1 text-[12px] font-medium text-[#4B5563] hover:text-[#DC2626]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Delete</span>
+                    </button>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {analysis.resume_health_score != null && (
+                      <Badge tone="neutral" mono>
+                        Health {Math.round(analysis.resume_health_score)}
+                      </Badge>
+                    )}
+                    <Badge
+                      tone={
+                        analysis.job_fit_score == null
+                          ? "neutral"
+                          : "interactive"
+                      }
+                      mono
+                    >
+                      {analysis.job_fit_score == null
+                        ? "Fit —"
+                        : `Fit ${Math.round(analysis.job_fit_score)}`}
+                    </Badge>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      {/* Privacy / delete my data */}
+      <section
+        aria-label="Your data and privacy"
+        className="mt-6 rounded-[8px] border border-[#FECACA] bg-[#FEF2F2]/50 p-5"
+      >
+        <h2 className="text-[15px] font-semibold text-[#111827]">
+          Your data &amp; privacy
+        </h2>
+        <p className="mt-1 max-w-2xl text-[13px] leading-[20px] text-[#4B5563]">
+          Analysing a resume never saves it. Data is only stored when you
+          consent to save an analysis or apply to a job. You can delete
+          everything HireOS holds for you — all saved analyses and
+          applications — at any time.
+        </p>
+        <button
+          type="button"
+          disabled={deletingData}
+          onClick={() => void handleDeleteMyData()}
+          className="mt-3 inline-flex items-center gap-1.5 rounded-[6px] border border-[#FECACA] bg-[#FFFFFF] px-3.5 py-2 text-[13px] font-medium text-[#DC2626] hover:bg-[#FEF2F2] disabled:opacity-50"
+        >
+          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>{deletingData ? "Deleting..." : "Delete all my data"}</span>
+        </button>
+      </section>
     </AppShell>
   );
 }

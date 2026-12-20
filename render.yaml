@@ -1,4 +1,4 @@
-# HireOS Phase 1 deployment blueprint (Render).
+# HireOS full-product deployment blueprint (Render).
 #
 # Deploys the two backend services + a Render PostgreSQL database.
 # The Next.js frontend stays on Vercel (root directory: frontend); after this
@@ -37,13 +37,23 @@ services:
         sync: false # generate: openssl rand -hex 32 (min 32 chars)
       - key: JWT_EXPIRES_IN
         value: 24h
-      # Production: no guest workspace, no seeded demo accounts/data.
+      # Guest entry creates an ephemeral persisted user so public apply
+      # links work without sign-up. Set false for a private deployment
+      # where every candidate/recruiter must register. No seeded data.
       - key: ALLOW_GUEST_WORKSPACE
-        value: "false"
+        value: "true"
       - key: SEED_DEMO_DATA
         value: "false"
       - key: CORS_ORIGINS
         value: https://hireos-five.vercel.app
+      - key: RATE_LIMIT_WINDOW_MS
+        value: "900000"
+      - key: RATE_LIMIT_AUTH_MAX
+        value: "100"
+      - key: RATE_LIMIT_CANDIDATE_WRITE_MAX
+        value: "120"
+      - key: RATE_LIMIT_PUBLIC_MAX
+        value: "600"
       # Informational for now (frontend calls the AI service directly).
       # Set to the AI service public URL after first deploy if you wire the
       # gateway to it later.
@@ -68,6 +78,14 @@ services:
       # recruiter screening/RAG fall back to heuristics with no key.
       # For real LLM screening/RAG quality, set DEMO_MODE=false and provide
       # ONE of OPENAI_API_KEY / GEMINI_API_KEY below (both = primary+fallback).
+      # Verify Node-issued Bearer JWTs + roles on every ATS/RAG endpoint.
+      # JWT_SECRET must be EXACTLY the same value entered for hireos-node-api.
+      - key: AI_AUTH_REQUIRED
+        value: "true"
+      - key: JWT_SECRET
+        sync: false # same generated value as hireos-node-api
+      - key: AI_RATE_LIMIT_PER_MINUTE
+        value: "120"
       - key: DEMO_MODE
         value: "true"
       - key: OPENAI_API_KEY

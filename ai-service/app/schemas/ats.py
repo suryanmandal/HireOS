@@ -119,6 +119,13 @@ class CandidateSuggestion(BaseModel):
     detail: str
 
 
+class MatchedSkillEvidence(BaseModel):
+    skill: str
+    evidence: str = Field(
+        description="Short demographic-scrubbed resume snippet evidencing the skill"
+    )
+
+
 class CandidateAnalyzeResponse(BaseModel):
     candidate_name: str
     candidate_email: str | None = None
@@ -130,9 +137,18 @@ class CandidateAnalyzeResponse(BaseModel):
     job_fit_score: int | None = Field(default=None, ge=0, le=100)
     score_breakdown: CandidateScoreBreakdown
     matched_skills: list[str] = Field(default_factory=list)
+    matched_skill_evidence: list[MatchedSkillEvidence] = Field(default_factory=list)
     partial_skills: list[str] = Field(default_factory=list)
     missing_skills: list[str] = Field(default_factory=list)
     parsed_skills: list[str] = Field(default_factory=list)
+    resume_text: str = Field(
+        default="",
+        description=(
+            "Extracted/pasted resume text (truncated to the configured max) so the "
+            "frontend can save/apply only after explicit candidate consent. "
+            "This endpoint itself never persists it."
+        ),
+    )
     total_years_experience: float = 0.0
     experience_highlights: list[str] = Field(default_factory=list)
     education: list[str] = Field(default_factory=list)

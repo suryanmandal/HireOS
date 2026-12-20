@@ -7,6 +7,7 @@ import {
   BookOpenCheck,
   Briefcase,
   CheckCircle2,
+  Copy,
   Download,
   FileCheck2,
   Mail,
@@ -19,8 +20,8 @@ import { AppShell } from "@/components/ui/AppShell";
 import { Badge, type BadgeTone } from "@/components/ui/Badge";
 import { KpiCard } from "@/components/ui/KpiCard";
 import { ModalDialog } from "@/components/ui/ModalDialog";
-import { ApiClientError, pipelineApi } from "@/lib/api";
-import type { Candidate, DashboardMetrics, Job } from "@/lib/types";
+import { ApiClientError, companiesApi, pipelineApi } from "@/lib/api";
+import type { Candidate, Company, DashboardMetrics, Job } from "@/lib/types";
 
 const STATUS_TABS: Array<"All" | Candidate["status"]> = [
   "All",
@@ -58,6 +59,8 @@ export default function DashboardPage() {
     avgFitScore: 0,
   });
   const [jobs, setJobs] = useState<Job[]>([]);
+  const [companies, setCompanies] = useState<Company[]>([]);
+  const [copiedJobId, setCopiedJobId] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [statusFilter, setStatusFilter] = useState<"All" | Candidate["status"]>("All");
   const [loading, setLoading] = useState(true);
@@ -76,6 +79,8 @@ export default function DashboardPage() {
   const [jobLoc, setJobLoc] = useState("Remote");
   const [jobSkills, setJobSkills] = useState("Python, FastAPI, PostgreSQL, TypeScript");
   const [jobDesc, setJobDesc] = useState("");
+  const [jobCompanyId, setJobCompanyId] = useState("");
+  const [newCompanyName, setNewCompanyName] = useState("");
   const [creatingJob, setCreatingJob] = useState(false);
   const [jobError, setJobError] = useState<string | null>(null);
 
@@ -107,6 +112,30 @@ export default function DashboardPage() {
   useEffect(() => {
     void loadDashboard();
   }, [loadDashboard]);
+
+  const loadCompanies = useCallback(async () => {
+    try {
+      const res = await companiesApi.list();
+      setCompanies(res.companies);
+    } catch {
+      // Companies are optional for job creation; keep the modal usable.
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadCompanies();
+  }, [loadCompanies]);
+
+  async function handleCopyApplyLink(job: Job) {
+    const url = `${window.location.origin}/apply/${job.id}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedJobId(job.id);
+      window.setTimeout(() => setCopiedJobId(null), 2000);
+    } catch {
+      setError(`Copy failed — public apply link: ${url}`);
+    }
+  }
 
   async function handleStatusUpdate(
     candidateId: string,
@@ -193,16 +222,29 @@ export default function DashboardPage() {
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
+      let companyId = jobCompanyId || undefined;
+      if (jobCompanyId === "__new__") {
+        if (!newCompanyName.trim()) {
+          setJobError("Enter a company name, or choose an existing company.");
+          return;
+        }
+        const created = await companiesApi.create(newCompanyName.trim());
+        companyId = created.company.id;
+        setCompanies((prev) => [...prev, created.company]);
+      }
       await pipelineApi.createJob({
         title: jobTitle.trim(),
         department: jobDept.trim(),
         location: jobLoc.trim(),
         description: jobDesc.trim(),
         required_skills: parsedSkills,
+        companyId,
       });
       setJobModalOpen(false);
       setJobTitle("");
       setJobDesc("");
+      setNewCompanyName("");
+      setJobCompanyId(companyId ?? "");
       await loadDashboard();
     } catch (err) {
       setJobError(
@@ -305,6 +347,7 @@ export default function DashboardPage() {
                     <Badge tone="success">{job.status}</Badge>
                   </div>
                   <p className="mt-1 text-[12px] text-[#4B5563]">
+                    {job.company_name ? `${job.company_name} · ` : ""}
                     {job.department} · {job.location}
                   </p>
                   <p className="mt-2.5 line-clamp-2 text-[13px] leading-[20px] text-[#4B5563]">
@@ -317,6 +360,26 @@ export default function DashboardPage() {
                       {skill}
                     </Badge>
                   ))}
+                </div>
+                <div className="mt-3 flex items-center gap-2 border-t border-[#E5E7EB] pt-3">
+                  <Link
+                    href={`/apply/${job.id}`}
+                    className="truncate text-[12px] font-medium text-[#2563EB] hover:underline"
+                  >
+                    Public apply link
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyApplyLink(job)}
+                    className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] px-2 py-1 text-[12px] font-medium text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827]"
+                  >
+                    {copiedJobId === job.id ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-[#059669]" aria-hidden="true" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span>{copiedJobId === job.id ? "Copied" : "Copy link"}</span>
+                  </button>
                 </div>
               </article>
             ))}
@@ -670,6 +733,36 @@ export default function DashboardPage() {
               placeholder="Senior AI Systems Engineer"
               className="w-full rounded-[6px] border border-[#E5E7EB] px-3 py-2 text-[14px] text-[#111827] focus:border-[#2563EB] focus:outline-none"
             />
+          </div>
+
+          <div>
+            <label htmlFor="job-company" className="block text-[13px] font-medium text-[#111827] mb-1">
+              Company <span className="font-normal text-[#9CA3AF]">(optional)</span>
+            </label>
+            <select
+              id="job-company"
+              value={jobCompanyId}
+              onChange={(e) => setJobCompanyId(e.target.value)}
+              className="w-full rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] px-3 py-2 text-[14px] text-[#111827] focus:border-[#2563EB] focus:outline-none"
+            >
+              <option value="">No company</option>
+              {companies.map((company) => (
+                <option key={company.id} value={company.id}>
+                  {company.name}
+                </option>
+              ))}
+              <option value="__new__">+ Create new company…</option>
+            </select>
+            {jobCompanyId === "__new__" && (
+              <input
+                type="text"
+                aria-label="New company name"
+                value={newCompanyName}
+                onChange={(e) => setNewCompanyName(e.target.value)}
+                placeholder="Company name"
+                className="mt-2 w-full rounded-[6px] border border-[#E5E7EB] px-3 py-2 text-[14px] text-[#111827] placeholder:text-[#9CA3AF] focus:border-[#2563EB] focus:outline-none"
+              />
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-3">

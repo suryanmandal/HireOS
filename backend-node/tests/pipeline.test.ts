@@ -19,6 +19,8 @@ function createPipelineDb(): QueryExecutor {
       min_years_experience: 4,
       status: "active",
       created_by: null,
+      company_id: null,
+      company_name: null,
       created_at: new Date().toISOString(),
     },
   ];
@@ -93,6 +95,8 @@ function createPipelineDb(): QueryExecutor {
           min_years_experience: Number(params[6]),
           status: "active",
           created_by: params[7] ? String(params[7]) : null,
+          company_id: params[8] ? String(params[8]) : null,
+          company_name: null,
           created_at: new Date().toISOString(),
         };
         jobs.push(job);

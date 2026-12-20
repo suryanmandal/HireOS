@@ -26,6 +26,16 @@ class Settings(BaseSettings):
     recursion_limit: int = 10
     demo_mode: bool = False
 
+    # Shared HS256 secret with the Node backend (JWT_SECRET). Required when
+    # ai_auth_required is on; never give it a baked-in default.
+    jwt_secret: str | None = None
+    # Default False so local dev / tests / guest demo work without tokens.
+    # Production deployments must set AI_AUTH_REQUIRED=true (see /health,
+    # which reports auth_required so a misconfigured deploy is visible).
+    ai_auth_required: bool = False
+    # Per client IP + route, sliding 60s window. <= 0 disables limiting.
+    ai_rate_limit_per_minute: int = 120
+
     max_upload_mb: int = 10
     max_resume_chars: int = 18_000
     embedding_dim: int = 1536

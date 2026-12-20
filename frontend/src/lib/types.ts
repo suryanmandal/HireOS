@@ -44,6 +44,67 @@ export interface Job {
   min_years_experience: number;
   status: "active" | "paused" | "closed";
   created_at: string;
+  company_id?: string | null;
+  company_name?: string | null;
+}
+
+export interface Company {
+  id: string;
+  name: string;
+  created_at?: string;
+}
+
+export const APPLICATION_STAGES = [
+  "Applied",
+  "Screening",
+  "Shortlisted",
+  "Interview",
+  "Rejected",
+  "Hired",
+  "Withdrawn",
+] as const;
+
+export type ApplicationStage = (typeof APPLICATION_STAGES)[number];
+
+/** A candidate analysis the candidate explicitly consented to save. */
+export interface SavedAnalysis {
+  id: string;
+  resume_filename?: string | null;
+  target_role?: string | null;
+  job_description?: string | null;
+  resume_health_score?: number | null;
+  job_fit_score?: number | null;
+  analysis?: CandidateAnalyzeResponse | Record<string, unknown> | null;
+  created_at?: string;
+}
+
+/** A candidate's own application (candidate view). */
+export interface CandidateApplication {
+  id: string;
+  job_id?: string;
+  job_title?: string | null;
+  company_name?: string | null;
+  stage: ApplicationStage;
+  resume_filename?: string | null;
+  resume_health_score?: number | null;
+  job_fit_score?: number | null;
+  cover_note?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+/** An application as seen by recruiters in the pipeline. */
+export interface RecruiterApplication extends CandidateApplication {
+  candidate_id?: string;
+  candidate_name?: string | null;
+  candidate_email?: string | null;
+  recruiter_notes?: string | null;
+  analysis?: CandidateAnalyzeResponse | Record<string, unknown> | null;
+}
+
+export interface MatchedSkillEvidence {
+  skill: string;
+  evidence: string;
 }
 
 export interface AtsFormattingCheck {
@@ -165,6 +226,10 @@ export interface CandidateAnalyzeResponse {
   scoring_version: string;
   llm_provider_used: string;
   warnings: string[];
+  /** Skill -> verbatim resume evidence, when the AI service returns it. */
+  matched_skill_evidence?: MatchedSkillEvidence[];
+  /** Extracted resume text, so a consented save/apply can store it. */
+  resume_text?: string | null;
 }
 
 export interface PolicyDocument {

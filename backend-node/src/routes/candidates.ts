@@ -15,7 +15,12 @@ const shortlistInviteSchema = z.object({
   recipientEmail: z.string().trim().email().optional(),
 });
 
-function escapeCsvCell(value: unknown): string {
+/**
+ * Formula-safe CSV cell: values starting with =, +, -, @ (or tab/CR) are
+ * prefixed with a single quote so spreadsheets never execute them, then
+ * standard quoting is applied.
+ */
+export function escapeCsvCell(value: unknown): string {
   const raw = String(value ?? "");
   const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   if (/[",\n\r]/.test(safe)) {
