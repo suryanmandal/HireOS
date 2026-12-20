@@ -107,6 +107,8 @@ export default function CopilotPage() {
 
   return (
     <AppShell
+      // Employee first: it is the default guest role for direct visits.
+      requiredRole={["employee", "recruiter"]}
       title="HR Policy RAG Copilot"
       subtitle="Citation-backed employee onboarding and handbook assistant powered by pgvector."
     >

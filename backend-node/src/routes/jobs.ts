@@ -18,16 +18,21 @@ const createJobSchema = z.object({
 export function createJobsRouter(db: QueryExecutor): Router {
   const router = Router();
 
+  // Any authenticated role may list jobs, but candidates only see active
+  // postings (paused/closed roles are internal). Creating and deleting
+  // jobs below stays recruiter-only via requireRole("recruiter").
   router.get(
     "/",
     requireAuth,
-    async (_req: Request, res: Response, next: NextFunction) => {
+    async (req: Request, res: Response, next: NextFunction) => {
       try {
+        const candidateOnlyActive = req.user?.role === "candidate";
         const result = await db.query<JobRecord>(
           `SELECT id, title, department, location, description,
                   required_skills, nice_to_have_skills, min_years_experience,
                   status, created_by, created_at
            FROM jobs
+           ${candidateOnlyActive ? "WHERE status = 'active'" : ""}
            ORDER BY created_at DESC`,
         );
         res.status(200).json({ jobs: result.rows });
@@ -85,11 +90,13 @@ export function createJobsRouter(db: QueryExecutor): Router {
     requireAuth,
     async (req: Request, res: Response, next: NextFunction) => {
       try {
+        const candidateOnlyActive = req.user?.role === "candidate";
         const result = await db.query<JobRecord>(
           `SELECT id, title, department, location, description,
                   required_skills, nice_to_have_skills, min_years_experience,
                   status, created_by, created_at
-           FROM jobs WHERE id = $1`,
+           FROM jobs
+           WHERE id = $1${candidateOnlyActive ? " AND status = 'active'" : ""}`,
           [req.params.id],
         );
         if (result.rows.length === 0) {

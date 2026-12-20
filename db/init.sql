@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS users (
     email VARCHAR(255) NOT NULL UNIQUE,
     password_hash VARCHAR(255) NOT NULL,
     full_name VARCHAR(255) NOT NULL,
-    role VARCHAR(32) NOT NULL CHECK (role IN ('recruiter', 'employee')),
+    role VARCHAR(32) NOT NULL CONSTRAINT users_role_check CHECK (role IN ('recruiter', 'employee', 'candidate')),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

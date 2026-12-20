@@ -1,4 +1,4 @@
-export type UserRole = "recruiter" | "employee";
+export type UserRole = "recruiter" | "employee" | "candidate";
 
 export interface UserRecord {
   id: string;

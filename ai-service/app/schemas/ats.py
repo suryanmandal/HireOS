@@ -102,12 +102,59 @@ class GapAndInterviewOutput(BaseModel):
     )
 
 
+class ScoreComponent(BaseModel):
+    score: float = Field(ge=0)
+    max_score: float = Field(ge=0)
+    detail: str
+
+
+class CandidateScoreBreakdown(BaseModel):
+    resume_health: dict[str, ScoreComponent] = Field(default_factory=dict)
+    job_fit: dict[str, ScoreComponent] | None = None
+
+
+class CandidateSuggestion(BaseModel):
+    priority: Literal["high", "medium", "low"]
+    title: str
+    detail: str
+
+
+class CandidateAnalyzeResponse(BaseModel):
+    candidate_name: str
+    candidate_email: str | None = None
+    target_role: str
+    role_title: str
+    is_valid_resume: bool
+    rejection_reason: str | None = None
+    resume_health_score: int = Field(ge=0, le=100)
+    job_fit_score: int | None = Field(default=None, ge=0, le=100)
+    score_breakdown: CandidateScoreBreakdown
+    matched_skills: list[str] = Field(default_factory=list)
+    partial_skills: list[str] = Field(default_factory=list)
+    missing_skills: list[str] = Field(default_factory=list)
+    parsed_skills: list[str] = Field(default_factory=list)
+    total_years_experience: float = 0.0
+    experience_highlights: list[str] = Field(default_factory=list)
+    education: list[str] = Field(default_factory=list)
+    ats_formatting_checks: list[AtsFormattingCheck] = Field(default_factory=list)
+    strengths: list[str] = Field(default_factory=list)
+    gaps: list[str] = Field(default_factory=list)
+    suggestions: list[CandidateSuggestion] = Field(default_factory=list)
+    summary: str
+    scoring_version: str
+    llm_provider_used: str
+    warnings: list[str] = Field(default_factory=list)
+
+
 class AtsScreenResponse(BaseModel):
     candidate_id: str | None = None
     candidate_name: str
     candidate_email: str | None = None
     role_title: str
     fit_score: int = Field(ge=0, le=100)
+    resume_health_score: int | None = Field(default=None, ge=0, le=100)
+    job_fit_score: int | None = Field(default=None, ge=0, le=100)
+    scoring_version: str | None = None
     status: Literal["Screened", "Shortlisted", "Review", "Rejected"]
     auto_shortlisted: bool
     matched_skills: list[str] = Field(default_factory=list)

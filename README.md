@@ -9,7 +9,7 @@
 ```text
 ┌──────────────────────────────────────────────────────────────────────────┐
 │                 Next.js 15 App Router Frontend (:3000)                   │
-│   / · /login · /dashboard · /screener · /copilot (Pure White UI)         │
+│   / · /login · /candidate · /dashboard · /screener · /copilot         │
 └───────────────┬──────────────────────────────────────────┬───────────────┘
                 │ Auth, RBAC, Jobs, Pipeline CRUD, Exports │ AI Screening & RAG
                 ▼                                          ▼
@@ -35,6 +35,7 @@
 * **Resilient Multi-LLM Router (`ai-service/app/llm/router.py`):** Routes primary inference to OpenAI (`gpt-4o-mini`) and silently falls back to Google Gemini (`gemini-2.5-flash`) on rate limits (`429`) or timeouts. Returns standardized `{ error, code, retryable }` envelopes on upstream failure (or supports `DEMO_MODE=true` for offline previews).
 * **Deterministic LangGraph ATS Pipeline (`ai-service/app/graphs/ats_graph.py`):** `parse_resume` → `score_ats_fit` → `generate_gap_and_questions` bounded by `recursion_limit=10`, with conditional routing for invalid documents, prompt-injection delimiters, demographic PII redaction, canonical skill normalization, ATS parsability checks, and 5 tailored interview questions.
 * **PostgreSQL `pgvector` HR Policy Copilot (`ai-service/app/rag/`):** Chunks `.pdf` / `.docx` handbooks (`<= 10 MB`), generates `1536`-dim embeddings (OpenAI primary → Gemini fallback), indexes them with an HNSW cosine index in `policy_chunks`, and enforces zero-hallucination inline `[Filename, Page X]` citations.
+* **Candidate ATS Checker (`/candidate`, `POST /api/v1/ats/candidate-analyze`):** Candidates upload a PDF/DOCX (or paste text) and always get a deterministic **Resume Health** score; adding a job description also yields an explainable **Job Fit** score with breakdown, matched/missing skills and prioritised suggestions. It needs **no LLM API key** (scoring version `candidate-ats-v1`), never persists the resume, and keeps only date/role/scores in browser-local history.
 * **Automated Shortlisting & Exports (`backend-node/src/routes/candidates.ts`):** Candidates scoring `>= 75` are automatically flagged `Shortlisted` with a pre-drafted interview invitation email; recruiters can trigger invites and download formula-safe CSV/JSON ranked shortlists.
 
 ---
@@ -45,7 +46,7 @@
 HireOS/
 ├── frontend/              # Next.js 15 (App Router), TypeScript, Tailwind CSS
 │   └── src/
-│       ├── app/           # /, /(auth)/login, /dashboard, /screener, /copilot
+│       ├── app/           # /, /(auth)/login, /candidate, /dashboard, /screener, /copilot
 │       ├── components/    # ui/ (AppShell, KpiCard, Badge, ModalDialog), ats/, rag/
 │       └── lib/           # Typed API client & domain interfaces
 ├── backend-node/          # Express + TypeScript gateway (Auth, KPIs, Jobs, Exports)
@@ -61,6 +62,7 @@ HireOS/
 * [Design System & Accessibility Standards](docs/DESIGN_SYSTEM.md)
 * [AI Safety, Bias Guardrails & Security](docs/AI_SAFETY_AND_SECURITY.md)
 * [PostgreSQL Schema & API Contracts](docs/DATABASE_AND_API.md)
+* [Deployment Guide — Render + Vercel](docs/DEPLOYMENT.md)
 
 ---
 
@@ -69,7 +71,8 @@ HireOS/
 1. **Configure environment variables:**
    ```bash
    cp .env.example .env
-   # Add your OPENAI_API_KEY and GEMINI_API_KEY (or set DEMO_MODE=true for offline evaluation)
+   # Candidate ATS analysis needs no LLM key. For recruiter screening/RAG add ONE of
+   # OPENAI_API_KEY / GEMINI_API_KEY, or set DEMO_MODE=true for heuristic fallback.
    ```
 
 2. **Start all services:**
@@ -83,16 +86,17 @@ HireOS/
    * **FastAPI AI Docs:** `http://localhost:8000/docs`
 
 ### Frictionless Role Entry & Seeded Accounts
-* **Frictionless Role Entry:** By default (`ALLOW_GUEST_WORKSPACE=true`), visitors on `/` can immediately choose **Recruiter** or **Employee** mode without signing in. Set `ALLOW_GUEST_WORKSPACE=false` and `SEED_DEMO_DATA=false` in production to require authenticated JWT accounts.
+* **Frictionless Role Entry:** By default (`ALLOW_GUEST_WORKSPACE=true`), visitors on `/` can immediately choose **Candidate**, **Recruiter** or **Employee** mode without signing in. Set `ALLOW_GUEST_WORKSPACE=false` and `SEED_DEMO_DATA=false` in production to require authenticated JWT accounts.
 * **Seeded Demo Accounts (when `SEED_DEMO_DATA=true`):**
   * **Recruiter (Full ATS + Policy Upload + Dashboard):** `recruiter@hireos.io` / `Recruiter123!`
   * **Employee (HR Policy Copilot Q&A):** `employee@hireos.io` / `Employee123!`
+  * **Candidate (Resume Health + Job Fit):** `candidate@hireos.io` / `Candidate123!`
 
 ### Deploying Frontend to Vercel
 Because HireOS is a multi-service repository, configure the Vercel project to build from the `frontend` directory:
 1. In **Vercel Project Settings → General → Root Directory**, set **`frontend`**.
 2. Set **Framework Preset** to **`Next.js`**.
-3. Add environment variables `NEXT_PUBLIC_NODE_API_URL` and `NEXT_PUBLIC_AI_API_URL` pointing to your hosted `backend-node` and `ai-service` URLs.
+3. Add environment variables `NEXT_PUBLIC_NODE_API_URL` and `NEXT_PUBLIC_AI_API_URL` pointing to your hosted `backend-node` and `ai-service` URLs, then **redeploy** (values are baked in at build time). Without them the browser calls `localhost` and visitors see "backend unreachable". Full steps: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) (Render blueprint: `render.yaml`).
 
 ---
 
@@ -129,7 +133,7 @@ Ensure PostgreSQL 16 with `pgvector` is running and initialized with `db/init.sq
 ### Node.js Gateway (`:4000`)
 | Method | Endpoint | Auth / Role | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/auth/register` | Public | Register Recruiter or Employee account |
+| `POST` | `/api/auth/register` | Public | Register Candidate, Recruiter or Employee account |
 | `POST` | `/api/auth/login` | Public | Authenticate and issue JWT |
 | `POST` | `/api/auth/guest` | Public (if enabled) | Issue guest workspace JWT (`ALLOW_GUEST_WORKSPACE=true`) |
 | `GET` | `/api/auth/me` | Authenticated | Return current user profile |
@@ -144,6 +148,7 @@ Ensure PostgreSQL 16 with `pgvector` is running and initialized with `db/init.sq
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
 | `GET` | `/health` | Service, DB, primary/fallback LLM status |
+| `POST` | `/api/v1/ats/candidate-analyze` | Candidate resume check: PDF/DOCX or text, optional JD; deterministic Resume Health + optional Job Fit, no LLM key, not persisted |
 | `POST` | `/api/v1/ats/screen` | Multipart PDF/DOCX (`<= 10 MB`) or text ATS screening via LangGraph |
 | `POST` | `/api/v1/rag/ingest` | Chunk, embed (`1536`-dim), and upsert policy PDF/DOCX into `pgvector` |
 | `GET`/`DELETE` | `/api/v1/rag/documents` | List or remove indexed HR policy documents |

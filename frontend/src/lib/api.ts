@@ -7,6 +7,7 @@ import type {
   PolicyDocument,
   RagQueryResponse,
   AtsScreenResponse,
+  CandidateAnalyzeResponse,
   User,
   UserRole,
 } from "./types";
@@ -229,6 +230,22 @@ export const aiApi = {
       method: "POST",
       body: formData,
     });
+  },
+  /**
+   * Candidate self-service ATS analysis. FormData fields: `file`
+   * (PDF/DOCX, optional), `resume_text` (optional), `job_title`
+   * (optional), `job_description` (optional). Without a job description
+   * the response carries resume health only (`job_fit_score: null`).
+   */
+  analyzeCandidate(formData: FormData): Promise<CandidateAnalyzeResponse> {
+    return request<CandidateAnalyzeResponse>(
+      AI_API_URL,
+      "/api/v1/ats/candidate-analyze",
+      {
+        method: "POST",
+        body: formData,
+      },
+    );
   },
   listPolicyDocuments(): Promise<{ documents: PolicyDocument[] }> {
     return request<{ documents: PolicyDocument[] }>(

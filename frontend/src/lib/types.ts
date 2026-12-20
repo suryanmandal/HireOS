@@ -1,4 +1,17 @@
-export type UserRole = "recruiter" | "employee";
+export type UserRole = "recruiter" | "employee" | "candidate";
+
+/** Landing workspace for each role; used for post-login and wrong-role redirects. */
+export const ROLE_HOME: Record<UserRole, string> = {
+  recruiter: "/dashboard",
+  employee: "/copilot",
+  candidate: "/candidate",
+};
+
+export const ROLE_LABEL: Record<UserRole, string> = {
+  recruiter: "Recruiter",
+  employee: "Employee",
+  candidate: "Candidate",
+};
 
 export interface User {
   id: string;
@@ -97,6 +110,59 @@ export interface AtsScreenResponse {
   draft_invite_subject: string | null;
   draft_invite_body: string | null;
   bias_audit_passed: boolean;
+  llm_provider_used: string;
+  warnings: string[];
+  /** Present when the AI service returns the split health/fit scoring model. */
+  resume_health_score?: number;
+  job_fit_score?: number | null;
+  score_breakdown?: ScoreBreakdown;
+  scoring_version?: string;
+}
+
+export interface ScoreBreakdownEntry {
+  score: number;
+  max_score: number;
+  detail: string;
+}
+
+export interface ScoreBreakdown {
+  resume_health: Record<string, ScoreBreakdownEntry>;
+  job_fit: Record<string, ScoreBreakdownEntry> | null;
+}
+
+export interface CandidateSuggestion {
+  priority: "high" | "medium" | "low";
+  title: string;
+  detail: string;
+}
+
+/**
+ * Response from POST /api/v1/ats/candidate-analyze.
+ * `job_fit_score` (and `score_breakdown.job_fit`) are null when no job
+ * description was supplied — only resume health is scored in that case.
+ */
+export interface CandidateAnalyzeResponse {
+  candidate_name: string;
+  candidate_email: string | null;
+  target_role: string;
+  role_title: string;
+  is_valid_resume: boolean;
+  rejection_reason: string | null;
+  resume_health_score: number;
+  job_fit_score: number | null;
+  score_breakdown: ScoreBreakdown;
+  matched_skills: string[];
+  partial_skills: string[];
+  missing_skills: string[];
+  parsed_skills: string[];
+  total_years_experience: number;
+  experience_highlights: string[];
+  ats_formatting_checks: AtsFormattingCheck[];
+  strengths: string[];
+  gaps: string[];
+  suggestions: CandidateSuggestion[];
+  summary: string;
+  scoring_version: string;
   llm_provider_used: string;
   warnings: string[];
 }

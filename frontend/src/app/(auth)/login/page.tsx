@@ -8,13 +8,14 @@ import {
   ArrowLeft,
   Briefcase,
   Eye,
+  FileCheck2,
   EyeOff,
   ShieldCheck,
   UserCheck,
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { ApiClientError } from "@/lib/api";
-import type { UserRole } from "@/lib/types";
+import { ROLE_HOME, type UserRole } from "@/lib/types";
 
 export default function LoginPage() {
   const { user, loading, login, register } = useAuth();
@@ -36,7 +37,7 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (!loading && user && !user.isGuest) {
-      router.replace(user.role === "recruiter" ? "/dashboard" : "/copilot");
+      router.replace(ROLE_HOME[user.role]);
     }
   }, [user, loading, router]);
 
@@ -55,9 +56,7 @@ export default function LoginPage() {
               fullName: fullName.trim(),
               role,
             });
-      router.push(
-        signedInUser.role === "recruiter" ? "/dashboard" : "/copilot",
-      );
+      router.push(ROLE_HOME[signedInUser.role]);
     } catch (err) {
       if (err instanceof ApiClientError) {
         setErrorMsg(err.message);
@@ -69,7 +68,9 @@ export default function LoginPage() {
     }
   }
 
-  async function handleDemoLogin(demoRole: UserRole) {
+  // Seeded demo accounts exist for recruiter/employee only; candidates
+  // register (or use guest mode from the landing page).
+  async function handleDemoLogin(demoRole: Exclude<UserRole, "candidate">) {
     setErrorMsg(null);
     setMode("login");
     const demoEmail =
@@ -82,9 +83,7 @@ export default function LoginPage() {
 
     try {
       const signedInUser = await login(demoEmail, demoPassword);
-      router.push(
-        signedInUser.role === "recruiter" ? "/dashboard" : "/copilot",
-      );
+      router.push(ROLE_HOME[signedInUser.role]);
     } catch (err) {
       if (err instanceof ApiClientError) {
         setErrorMsg(err.message);
@@ -123,7 +122,7 @@ export default function LoginPage() {
           <p className="mt-1.5 text-[14px] leading-[22px] text-[#4B5563]">
             {mode === "login"
               ? "Access autonomous ATS resume screening and citation-backed HR policy Q&A."
-              : "Choose your workspace role to access Recruiter ATS tools or the Employee HR Copilot."}
+              : "Choose your workspace role: Recruiter ATS tools, your Candidate resume score, or the Employee HR Copilot."}
           </p>
         </div>
 
@@ -279,9 +278,9 @@ export default function LoginPage() {
                 <legend className="text-[13px] font-medium text-[#111827] mb-2">
                   Workspace role
                 </legend>
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-3 gap-2.5">
                   <label
-                    className={`flex cursor-pointer items-center gap-2 rounded-[6px] border px-3 py-2.5 text-[13px] font-medium transition-colors ${
+                    className={`flex cursor-pointer flex-col items-start gap-1.5 rounded-[6px] border px-3 py-2.5 text-[13px] font-medium transition-colors ${
                       role === "recruiter"
                         ? "border-[#18181B] bg-[#F9FAFB] text-[#111827]"
                         : "border-[#E5E7EB] bg-[#FFFFFF] text-[#4B5563] hover:bg-[#F3F4F6]"
@@ -299,7 +298,7 @@ export default function LoginPage() {
                     <span>Recruiter</span>
                   </label>
                   <label
-                    className={`flex cursor-pointer items-center gap-2 rounded-[6px] border px-3 py-2.5 text-[13px] font-medium transition-colors ${
+                    className={`flex cursor-pointer flex-col items-start gap-1.5 rounded-[6px] border px-3 py-2.5 text-[13px] font-medium transition-colors ${
                       role === "employee"
                         ? "border-[#18181B] bg-[#F9FAFB] text-[#111827]"
                         : "border-[#E5E7EB] bg-[#FFFFFF] text-[#4B5563] hover:bg-[#F3F4F6]"
@@ -315,6 +314,24 @@ export default function LoginPage() {
                     />
                     <UserCheck className="h-4 w-4" aria-hidden="true" />
                     <span>Employee</span>
+                  </label>
+                  <label
+                    className={`flex cursor-pointer flex-col items-start gap-1.5 rounded-[6px] border px-3 py-2.5 text-[13px] font-medium transition-colors ${
+                      role === "candidate"
+                        ? "border-[#18181B] bg-[#F9FAFB] text-[#111827]"
+                        : "border-[#E5E7EB] bg-[#FFFFFF] text-[#4B5563] hover:bg-[#F3F4F6]"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="role"
+                      value="candidate"
+                      checked={role === "candidate"}
+                      onChange={() => setRole("candidate")}
+                      className="accent-[#18181B]"
+                    />
+                    <FileCheck2 className="h-4 w-4" aria-hidden="true" />
+                    <span>Candidate</span>
                   </label>
                 </div>
               </fieldset>

@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   ArrowLeftRight,
   BookOpen,
+  FileCheck2,
   FileSearch,
   Home,
   LayoutDashboard,
@@ -17,7 +18,9 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { Badge } from "@/components/ui/Badge";
-import type { UserRole } from "@/lib/types";
+import { ROLE_HOME, ROLE_LABEL, type UserRole } from "@/lib/types";
+
+const ALL_ROLES: UserRole[] = ["candidate", "recruiter", "employee"];
 
 interface NavItem {
   href: string;
@@ -45,6 +48,12 @@ const NAV_ITEMS: NavItem[] = [
     icon: <BookOpen className="h-4 w-4" aria-hidden="true" />,
     roles: ["recruiter", "employee"],
   },
+  {
+    href: "/candidate",
+    label: "My Resume Score",
+    icon: <FileCheck2 className="h-4 w-4" aria-hidden="true" />,
+    roles: ["candidate"],
+  },
 ];
 
 export function AppShell({
@@ -57,7 +66,8 @@ export function AppShell({
   title: string;
   subtitle?: string;
   actions?: React.ReactNode;
-  requiredRole?: UserRole;
+  /** Single role, or several roles allowed on this page (e.g. copilot). */
+  requiredRole?: UserRole | UserRole[];
   children: React.ReactNode;
 }) {
   const { user, loading, enterGuestMode, logout } = useAuth();
@@ -65,23 +75,38 @@ export function AppShell({
   const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
 
+  const allowedRoles: UserRole[] | null = requiredRole
+    ? Array.isArray(requiredRole)
+      ? requiredRole
+      : [requiredRole]
+    : null;
+  // Stable key so the effect below does not refire on array identity changes.
+  const allowedRolesKey = allowedRoles ? allowedRoles.join(",") : "";
+
   useEffect(() => {
     if (loading) return;
+    const allowed = allowedRolesKey
+      ? (allowedRolesKey.split(",") as UserRole[])
+      : null;
     if (!user) {
-      const targetGuestRole: UserRole = requiredRole ?? "employee";
+      const targetGuestRole: UserRole = allowed?.[0] ?? "employee";
       void enterGuestMode(targetGuestRole);
       return;
     }
-    if (requiredRole && user.role !== requiredRole) {
+    if (allowed && !allowed.includes(user.role)) {
       if (user.isGuest) {
-        void enterGuestMode(requiredRole);
+        void enterGuestMode(allowed[0]);
       } else {
-        router.replace(user.role === "recruiter" ? "/dashboard" : "/copilot");
+        router.replace(ROLE_HOME[user.role]);
       }
     }
-  }, [user, loading, requiredRole, enterGuestMode, router]);
+  }, [user, loading, allowedRolesKey, enterGuestMode, router]);
 
-  if (loading || !user || (requiredRole && user.role !== requiredRole)) {
+  if (
+    loading ||
+    !user ||
+    (allowedRoles && !allowedRoles.includes(user.role))
+  ) {
     return (
       <div className="min-h-screen bg-[#FFFFFF] flex items-center justify-center">
         <p className="text-[13px] font-medium text-[#4B5563]">
@@ -93,11 +118,12 @@ export function AppShell({
 
   const visibleLinks = NAV_ITEMS.filter((item) => item.roles.includes(user.role));
 
-  async function handleSwitchGuestRole() {
-    const nextRole: UserRole = user?.role === "recruiter" ? "employee" : "recruiter";
+  async function handleSwitchGuestRole(nextRole: UserRole) {
     await enterGuestMode(nextRole);
-    router.push(nextRole === "recruiter" ? "/dashboard" : "/copilot");
+    router.push(ROLE_HOME[nextRole]);
   }
+
+  const otherGuestRoles = ALL_ROLES.filter((role) => role !== user.role);
 
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between bg-[#F9FAFB] px-3 py-5">
@@ -166,8 +192,16 @@ export function AppShell({
             <p className="truncate text-[13px] font-medium text-[#111827]">
               {user.fullName}
             </p>
-            <Badge tone={user.role === "recruiter" ? "interactive" : "neutral"}>
-              {user.role === "recruiter" ? "Recruiter" : "Employee"}
+            <Badge
+              tone={
+                user.role === "recruiter"
+                  ? "interactive"
+                  : user.role === "candidate"
+                    ? "success"
+                    : "neutral"
+              }
+            >
+              {ROLE_LABEL[user.role]}
             </Badge>
           </div>
           <p className="mt-0.5 truncate text-[12px] text-[#9CA3AF]">
@@ -177,16 +211,17 @@ export function AppShell({
 
         {user.isGuest ? (
           <>
-            <button
-              type="button"
-              onClick={() => void handleSwitchGuestRole()}
-              className="flex w-full items-center justify-center gap-1.5 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] px-3 py-1.5 text-[12px] font-medium text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827] transition-colors"
-            >
-              <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>
-                Switch to {user.role === "recruiter" ? "Employee" : "Recruiter"}
-              </span>
-            </button>
+            {otherGuestRoles.map((role) => (
+              <button
+                key={role}
+                type="button"
+                onClick={() => void handleSwitchGuestRole(role)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] px-3 py-1.5 text-[12px] font-medium text-[#4B5563] hover:bg-[#F3F4F6] hover:text-[#111827] transition-colors"
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Switch to {ROLE_LABEL[role]}</span>
+              </button>
+            ))}
             <Link
               href="/login"
               className="flex w-full items-center justify-center gap-1.5 rounded-[6px] bg-[#18181B] px-3 py-1.5 text-[12px] font-medium text-[#FFFFFF] hover:bg-[#27272A] transition-colors"
