@@ -9,7 +9,7 @@
 ```text
 ┌──────────────────────────────────────────────────────────────────────────┐
 │                 Next.js 15 App Router Frontend (:3000)                   │
-│   / · /login · /candidate · /dashboard · /screener · /copilot         │
+│   / · /login · /candidate · /apply/[jobId] · /dashboard · /pipeline · /screener · /copilot         │
 └───────────────┬──────────────────────────────────────────┬───────────────┘
                 │ Auth, RBAC, Jobs, Pipeline CRUD, Exports │ AI Screening & RAG
                 ▼                                          ▼
@@ -26,8 +26,8 @@
                                    ▼
                 ┌──────────────────────────────────────────┐
                 │    PostgreSQL 16 + pgvector (:5432)      │
-                │  users · jobs · candidates ·             │
-                │  policy_documents · policy_chunks (HNSW) │
+                │  users · companies · jobs · applications ·             │
+                │  candidate_analyses · candidates · policy_chunks │
                 └──────────────────────────────────────────┘
 ```
 
@@ -36,6 +36,8 @@
 * **Deterministic LangGraph ATS Pipeline (`ai-service/app/graphs/ats_graph.py`):** `parse_resume` → `score_ats_fit` → `generate_gap_and_questions` bounded by `recursion_limit=10`, with conditional routing for invalid documents, prompt-injection delimiters, demographic PII redaction, canonical skill normalization, ATS parsability checks, and 5 tailored interview questions.
 * **PostgreSQL `pgvector` HR Policy Copilot (`ai-service/app/rag/`):** Chunks `.pdf` / `.docx` handbooks (`<= 10 MB`), generates `1536`-dim embeddings (OpenAI primary → Gemini fallback), indexes them with an HNSW cosine index in `policy_chunks`, and enforces zero-hallucination inline `[Filename, Page X]` citations.
 * **Candidate ATS Checker (`/candidate`, `POST /api/v1/ats/candidate-analyze`):** Candidates upload a PDF/DOCX (or paste text) and always get a deterministic **Resume Health** score; adding a job description also yields an explainable **Job Fit** score with breakdown, matched/missing skills and prioritised suggestions. It needs **no LLM API key** (scoring version `candidate-ats-v1`), never persists the resume, and keeps only date/role/scores in browser-local history.
+* **Two-Sided Product Flow:** Candidates can save analyses (with explicit consent), browse active jobs, apply, track stages, withdraw, and delete their data. Recruiters create companies, post jobs under a company they belong to, share public `/apply/[jobId]` links, bulk-screen resumes, and manage a company-scoped ranked pipeline (`/pipeline`) with stage/notes updates and CSV/JSON export. Company ownership is enforced in the API: a recruiter cannot see or update another company's applications.
+* **Trust & Quality:** The AI service verifies Node-issued HS256 JWTs and roles when `AI_AUTH_REQUIRED=true` (production), both services rate-limit sensitive endpoints, scoring runs on demographic-scrubbed text with prompt-injection lines dropped, matched skills carry evidence snippets, and the built-in taxonomy covers 263 canonical skills across software, data, product, design, sales, support, finance and operations.
 * **Automated Shortlisting & Exports (`backend-node/src/routes/candidates.ts`):** Candidates scoring `>= 75` are automatically flagged `Shortlisted` with a pre-drafted interview invitation email; recruiters can trigger invites and download formula-safe CSV/JSON ranked shortlists.
 
 ---
@@ -46,7 +48,7 @@
 HireOS/
 ├── frontend/              # Next.js 15 (App Router), TypeScript, Tailwind CSS
 │   └── src/
-│       ├── app/           # /, /(auth)/login, /candidate, /dashboard, /screener, /copilot
+│       ├── app/           # /, /(auth)/login, /candidate, /apply/[jobId], /dashboard, /pipeline, /screener, /copilot
 │       ├── components/    # ui/ (AppShell, KpiCard, Badge, ModalDialog), ats/, rag/
 │       └── lib/           # Typed API client & domain interfaces
 ├── backend-node/          # Express + TypeScript gateway (Auth, KPIs, Jobs, Exports)
@@ -86,7 +88,7 @@ HireOS/
    * **FastAPI AI Docs:** `http://localhost:8000/docs`
 
 ### Frictionless Role Entry & Seeded Accounts
-* **Frictionless Role Entry:** By default (`ALLOW_GUEST_WORKSPACE=true`), visitors on `/` can immediately choose **Candidate**, **Recruiter** or **Employee** mode without signing in. Set `ALLOW_GUEST_WORKSPACE=false` and `SEED_DEMO_DATA=false` in production to require authenticated JWT accounts.
+* **Frictionless Role Entry:** By default (`ALLOW_GUEST_WORKSPACE=true`), visitors on `/` can immediately choose **Candidate**, **Recruiter** or **Employee** mode without signing in. Guest entry creates an ephemeral persisted user so public apply links work without sign-up; set `ALLOW_GUEST_WORKSPACE=false` for a private deployment where everyone must register, and `SEED_DEMO_DATA=false` in production.
 * **Seeded Demo Accounts (when `SEED_DEMO_DATA=true`):**
   * **Recruiter (Full ATS + Policy Upload + Dashboard):** `recruiter@hireos.io` / `Recruiter123!`
   * **Employee (HR Policy Copilot Q&A):** `employee@hireos.io` / `Employee123!`
@@ -139,7 +141,14 @@ Ensure PostgreSQL 16 with `pgvector` is running and initialized with `db/init.sq
 | `GET` | `/api/auth/me` | Authenticated | Return current user profile |
 | `GET` | `/api/dashboard/metrics` | Recruiter | Fetch KPI counts and average ATS score |
 | `GET`/`POST` | `/api/jobs` | Auth / Recruiter | List or create job requisitions |
-| `GET` | `/api/candidates` | Recruiter | Filter ranked candidate pipeline |
+| `POST`/`GET` | `/api/companies` | Recruiter | Create/list companies the recruiter belongs to |
+| `GET` | `/api/public/jobs/:id` | Public | Active job for public apply page |
+| `POST`/`GET`/`DELETE` | `/api/candidate/analyses[/:id]` | Candidate | Save/list/delete own analyses (consent required) |
+| `POST`/`GET`/`DELETE` | `/api/candidate/applications[/:id]` | Candidate | Apply/list/track/withdraw own applications |
+| `DELETE` | `/api/candidate/data` | Candidate | Delete own analyses + applications |
+| `GET`/`PATCH` | `/api/recruiter/applications[/:id]` | Recruiter | Company-scoped ranked pipeline, stage/notes |
+| `GET` | `/api/recruiter/applications/export?format=csv\|json` | Recruiter | Export company pipeline |
+| `GET` | `/api/candidates` | Recruiter | Filter ranked screened-candidate pipeline (legacy screener) |
 | `PATCH` | `/api/candidates/:id/status` | Recruiter | Update candidate stage |
 | `POST` | `/api/candidates/:id/shortlist-invite` | Recruiter | Persist and trigger interview invite |
 | `GET` | `/api/candidates/export?format=csv\|json` | Recruiter | Download ranked candidate shortlist |
@@ -147,9 +156,9 @@ Ensure PostgreSQL 16 with `pgvector` is running and initialized with `db/init.sq
 ### Python AI Service (`:8000`)
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/health` | Service, DB, primary/fallback LLM status |
-| `POST` | `/api/v1/ats/candidate-analyze` | Candidate resume check: PDF/DOCX or text, optional JD; deterministic Resume Health + optional Job Fit, no LLM key, not persisted |
-| `POST` | `/api/v1/ats/screen` | Multipart PDF/DOCX (`<= 10 MB`) or text ATS screening via LangGraph |
+| `GET` | `/health` | Service, DB, LLM, `auth_required` and rate-limit status |
+| `POST` | `/api/v1/ats/candidate-analyze` | Authenticated candidate/recruiter/employee resume check: deterministic Resume Health + optional Job Fit, matched-skill evidence, no LLM key, not persisted |
+| `POST` | `/api/v1/ats/screen` | Recruiter-only multipart PDF/DOCX (`<= 10 MB`) or text ATS screening via LangGraph |
 | `POST` | `/api/v1/rag/ingest` | Chunk, embed (`1536`-dim), and upsert policy PDF/DOCX into `pgvector` |
 | `GET`/`DELETE` | `/api/v1/rag/documents` | List or remove indexed HR policy documents |
 | `POST` | `/api/v1/rag/query` | Hybrid cosine + lexical search returning `[Filename, Page X]` grounded answers |

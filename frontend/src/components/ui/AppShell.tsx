@@ -7,6 +7,7 @@ import {
   ArrowLeftRight,
   BookOpen,
   FileCheck2,
+  ClipboardList,
   FileSearch,
   Home,
   LayoutDashboard,
@@ -40,6 +41,12 @@ const NAV_ITEMS: NavItem[] = [
     href: "/screener",
     label: "ATS Screener",
     icon: <FileSearch className="h-4 w-4" aria-hidden="true" />,
+    roles: ["recruiter"],
+  },
+  {
+    href: "/pipeline",
+    label: "Pipeline",
+    icon: <ClipboardList className="h-4 w-4" aria-hidden="true" />,
     roles: ["recruiter"],
   },
   {

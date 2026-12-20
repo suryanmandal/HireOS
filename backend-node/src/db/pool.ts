@@ -46,6 +46,36 @@ export async function ensureSchemaAndSeed(db: QueryExecutor = pool): Promise<voi
       CHECK (role IN ('recruiter', 'employee', 'candidate'));
   `);
 
+  // Full-product tables (migration 002). Companies come before jobs so a
+  // fresh jobs table can reference them; every statement here is
+  // IF NOT EXISTS / ADD COLUMN IF NOT EXISTS so existing databases upgrade
+  // in place without touching data. Mirrors db/init.sql and
+  // db/migrations/002_full_product.sql.
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS companies (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      name VARCHAR(255) NOT NULL,
+      owner_id UUID REFERENCES users(id) ON DELETE SET NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS company_members (
+      company_id UUID NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      role VARCHAR(32) NOT NULL DEFAULT 'member'
+        CHECK (role IN ('owner', 'admin', 'member')),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (company_id, user_id)
+    );
+  `);
+
+  await db.query(`
+    CREATE INDEX IF NOT EXISTS idx_company_members_user_id
+      ON company_members(user_id);
+  `);
+
   await db.query(`
     CREATE TABLE IF NOT EXISTS jobs (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -58,8 +88,21 @@ export async function ensureSchemaAndSeed(db: QueryExecutor = pool): Promise<voi
       min_years_experience DOUBLE PRECISION NOT NULL DEFAULT 0,
       status VARCHAR(32) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused', 'closed')),
       created_by UUID REFERENCES users(id) ON DELETE SET NULL,
+      company_id UUID REFERENCES companies(id) ON DELETE SET NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+  `);
+
+  // Jobs tables created before companies existed need the (nullable)
+  // column added; pre-company jobs keep company_id NULL and keep working.
+  await db.query(`
+    ALTER TABLE jobs
+      ADD COLUMN IF NOT EXISTS company_id UUID
+        REFERENCES companies(id) ON DELETE SET NULL;
+  `);
+
+  await db.query(`
+    CREATE INDEX IF NOT EXISTS idx_jobs_company_id ON jobs(company_id);
   `);
 
   await db.query(`
@@ -88,6 +131,70 @@ export async function ensureSchemaAndSeed(db: QueryExecutor = pool): Promise<voi
       invite_sent BOOLEAN NOT NULL DEFAULT FALSE,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+  `);
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS candidate_analyses (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      candidate_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      resume_filename VARCHAR(255) NOT NULL,
+      resume_text TEXT NOT NULL DEFAULT '',
+      target_role VARCHAR(255),
+      job_description TEXT,
+      resume_health_score INTEGER NOT NULL
+        CHECK (resume_health_score >= 0 AND resume_health_score <= 100),
+      job_fit_score INTEGER
+        CHECK (job_fit_score IS NULL OR (job_fit_score >= 0 AND job_fit_score <= 100)),
+      analysis JSONB NOT NULL DEFAULT '{}'::jsonb,
+      consent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  await db.query(`
+    CREATE INDEX IF NOT EXISTS idx_candidate_analyses_candidate_id
+      ON candidate_analyses(candidate_id, created_at DESC);
+  `);
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS applications (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      candidate_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      job_id UUID NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+      analysis_id UUID REFERENCES candidate_analyses(id) ON DELETE SET NULL,
+      resume_filename VARCHAR(255) NOT NULL,
+      resume_text TEXT NOT NULL DEFAULT '',
+      resume_health_score INTEGER
+        CHECK (resume_health_score IS NULL OR (resume_health_score >= 0 AND resume_health_score <= 100)),
+      job_fit_score INTEGER
+        CHECK (job_fit_score IS NULL OR (job_fit_score >= 0 AND job_fit_score <= 100)),
+      analysis JSONB NOT NULL DEFAULT '{}'::jsonb,
+      cover_note TEXT,
+      stage VARCHAR(32) NOT NULL DEFAULT 'Applied'
+        CONSTRAINT applications_stage_check
+        CHECK (stage IN ('Applied', 'Screening', 'Shortlisted', 'Interview',
+                         'Rejected', 'Hired', 'Withdrawn')),
+      recruiter_notes TEXT NOT NULL DEFAULT '',
+      consent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CONSTRAINT applications_candidate_job_unique UNIQUE (candidate_id, job_id)
+    );
+  `);
+
+  await db.query(`
+    CREATE INDEX IF NOT EXISTS idx_applications_candidate_id
+      ON applications(candidate_id, created_at DESC);
+  `);
+
+  await db.query(`
+    CREATE INDEX IF NOT EXISTS idx_applications_job_stage
+      ON applications(job_id, stage);
+  `);
+
+  await db.query(`
+    CREATE INDEX IF NOT EXISTS idx_applications_job_fit_score
+      ON applications(job_fit_score DESC NULLS LAST, created_at);
   `);
 
   await db.query(`
@@ -171,9 +278,27 @@ export async function ensureSchemaAndSeed(db: QueryExecutor = pool): Promise<voi
       "SELECT COUNT(*)::text AS count FROM jobs",
     );
     if (Number(existingJobs.rows[0]?.count ?? 0) === 0) {
+      // Seeded jobs belong to a demo company owned by the seeded recruiter,
+      // so the company-scoped recruiter pipeline works out of the box.
+      let seedCompanyId: string | null = null;
+      if (recruiterId) {
+        const companyRes = await db.query<{ id: string }>(
+          `WITH company AS (
+             INSERT INTO companies (name, owner_id) VALUES ($1, $2)
+             RETURNING id
+           ), member AS (
+             INSERT INTO company_members (company_id, user_id, role)
+             SELECT id, $2, 'owner' FROM company
+           )
+           SELECT id FROM company`,
+          ["HireOS", recruiterId],
+        );
+        seedCompanyId = companyRes.rows[0]?.id ?? null;
+      }
+
       const job1 = await db.query<{ id: string }>(
-        `INSERT INTO jobs (title, department, location, description, required_skills, nice_to_have_skills, min_years_experience, status, created_by)
-         VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, 'active', $8)
+        `INSERT INTO jobs (title, department, location, description, required_skills, nice_to_have_skills, min_years_experience, status, created_by, company_id)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, 'active', $8, $9)
          RETURNING id`,
         [
           "Senior AI Systems Engineer",
@@ -184,11 +309,12 @@ export async function ensureSchemaAndSeed(db: QueryExecutor = pool): Promise<voi
           JSON.stringify(["Next.js", "Docker", "Kubernetes"]),
           4,
           recruiterId,
+          seedCompanyId,
         ],
       );
       await db.query(
-        `INSERT INTO jobs (title, department, location, description, required_skills, nice_to_have_skills, min_years_experience, status, created_by)
-         VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, 'active', $8)`,
+        `INSERT INTO jobs (title, department, location, description, required_skills, nice_to_have_skills, min_years_experience, status, created_by, company_id)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, 'active', $8, $9)`,
         [
           "Staff Full-Stack Engineer",
           "Platform",
@@ -198,11 +324,12 @@ export async function ensureSchemaAndSeed(db: QueryExecutor = pool): Promise<voi
           JSON.stringify(["Docker", "Observability", "CI/CD"]),
           5,
           recruiterId,
+          seedCompanyId,
         ],
       );
       await db.query(
-        `INSERT INTO jobs (title, department, location, description, required_skills, nice_to_have_skills, min_years_experience, status, created_by)
-         VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, 'active', $8)`,
+        `INSERT INTO jobs (title, department, location, description, required_skills, nice_to_have_skills, min_years_experience, status, created_by, company_id)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, 'active', $8, $9)`,
         [
           "People Operations Partner",
           "Human Resources",
@@ -212,6 +339,38 @@ export async function ensureSchemaAndSeed(db: QueryExecutor = pool): Promise<voi
           JSON.stringify(["Data Analysis"]),
           3,
           recruiterId,
+          seedCompanyId,
+        ],
+      );
+
+      await db.query(
+        `INSERT INTO jobs (title, department, location, description, required_skills, nice_to_have_skills, min_years_experience, status, created_by, company_id)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, 'active', $8, $9)`,
+        [
+          "Product Manager",
+          "Product",
+          "Remote",
+          "Own product strategy and roadmapping, run user research and A/B testing, and partner with engineering and design using product analytics to prioritise outcomes.",
+          JSON.stringify(["Product Management", "Product Strategy", "Roadmapping", "User Research", "A/B Testing"]),
+          JSON.stringify(["Product Analytics", "Stakeholder Management", "Data Analysis"]),
+          3,
+          recruiterId,
+          seedCompanyId,
+        ],
+      );
+      await db.query(
+        `INSERT INTO jobs (title, department, location, description, required_skills, nice_to_have_skills, min_years_experience, status, created_by, company_id)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, 'active', $8, $9)`,
+        [
+          "Product Designer",
+          "Design",
+          "Hybrid",
+          "Design intuitive UX and UI flows in Figma, run usability testing and UX research, and maintain a consistent design system with product and engineering.",
+          JSON.stringify(["UX Design", "UI Design", "Figma", "UX Research"]),
+          JSON.stringify(["User Research", "Product Analytics"]),
+          2,
+          recruiterId,
+          seedCompanyId,
         ],
       );
 

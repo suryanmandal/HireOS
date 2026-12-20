@@ -16,6 +16,7 @@ from app.schemas.ats import (
     CandidateAnalyzeResponse,
     CandidateScoreBreakdown,
     CandidateSuggestion,
+    MatchedSkillEvidence,
     ScoreComponent,
 )
 from app.services.security import detect_prompt_injection, strip_demographic_signals
@@ -78,11 +79,73 @@ def _parse_name(lines: list[str]) -> str:
     return "Candidate"
 
 
+MAX_EVIDENCE_ITEMS = 12
+MAX_EVIDENCE_CHARS = 200
+_REDACTION_PLACEHOLDERS = ("[REDACTED_DEMOGRAPHIC]", "[REDACTED_ATTR]")
+
+
+def _scoring_lines(sanitized: str) -> list[str]:
+    """Lines actually scored: demographic placeholders removed and
+    prompt-injection lines dropped entirely, so neither protected
+    attributes nor instruction-like text can move the score (adding a
+    demographic or injection line leaves the scored text unchanged)."""
+    lines: list[str] = []
+    for raw_line in sanitized.splitlines():
+        line = raw_line.strip()
+        for placeholder in _REDACTION_PLACEHOLDERS:
+            line = line.replace(placeholder, " ")
+        line = re.sub(r"\s+", " ", line).strip(" ,;|")
+        if not line or not re.search(r"[A-Za-z0-9]", line):
+            continue
+        if detect_prompt_injection(line):
+            continue
+        lines.append(line)
+    return lines
+
+
+def _matched_skill_evidence(
+    matched: list[str], scoring_lines: list[str]
+) -> list[MatchedSkillEvidence]:
+    """One short demographic-scrubbed resume snippet per matched skill,
+    preferring achievement lines over bare skills-list lines."""
+    line_skills = [set(extract_skills_from_text(line)) for line in scoring_lines]
+    evidence: list[MatchedSkillEvidence] = []
+    for skill in matched[:MAX_EVIDENCE_ITEMS]:
+        best_line: str | None = None
+        best_rank: tuple[int, int] | None = None
+        for index, line in enumerate(scoring_lines):
+            if skill not in line_skills[index]:
+                continue
+            rank = 0
+            if any(re.search(rf"\b{v}\b", line, re.I) for v in ACTION_VERBS):
+                rank += 2
+            if METRIC_RE.search(line):
+                rank += 1
+            if line.count(",") >= 3 or re.match(r"(?i)skills?\b", line):
+                rank -= 2
+            candidate = (rank, -index)  # earliest line wins ties
+            if best_rank is None or candidate > best_rank:
+                best_rank, best_line = candidate, line
+        if best_line is None:
+            snippet = f"{skill} mentioned in resume."
+        else:
+            snippet = EMAIL_RE.sub("[email]", best_line)
+            if len(snippet) > MAX_EVIDENCE_CHARS:
+                at = snippet.lower().find(skill.lower())
+                start = max(0, at - 60) if at > 80 else 0
+                prefix = "..." if start else ""
+                budget = MAX_EVIDENCE_CHARS - len(prefix) - 3
+                snippet = prefix + snippet[start : start + budget].rstrip() + "..."
+        evidence.append(MatchedSkillEvidence(skill=skill, evidence=snippet))
+    return evidence
+
+
 def analyze_candidate_resume(
     *,
     resume_text: str,
     target_role: str | None = None,
     job_description: str | None = None,
+    max_resume_chars: int = 18_000,
 ) -> CandidateAnalyzeResponse:
     raw_text = (resume_text or "").strip()
     role = (target_role or "").strip() or "Target Role"
@@ -100,13 +163,19 @@ def analyze_candidate_resume(
     sanitized = strip_demographic_signals(raw_text)
     low = raw_text.lower()
     lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip()]
+    # Everything scored (skills, sections, metrics, length, semantic
+    # similarity, evidence) uses the scrubbed lines; only contact/name
+    # parsing reads the original text.
+    scoring_lines = _scoring_lines(sanitized)
+    scoring_text = "\n".join(scoring_lines)
+    scoring_low = scoring_text.lower()
 
-    parsed_skills = extract_skills_from_text(sanitized)
+    parsed_skills = extract_skills_from_text(scoring_text)
     email_match = EMAIL_RE.search(raw_text)
-    years_values = [float(y) for y in YEARS_RE.findall(sanitized)]
+    years_values = [float(y) for y in YEARS_RE.findall(scoring_text)]
     total_years = min(max(years_values, default=0.0), 60.0)
     sections_present = {
-        name for name, pattern in SECTION_PATTERNS.items() if pattern.search(low)
+        name for name, pattern in SECTION_PATTERNS.items() if pattern.search(scoring_low)
     }
     junk = [marker for marker in JUNK_MARKERS if marker in low]
     is_valid = (
@@ -119,12 +188,12 @@ def analyze_candidate_resume(
     )
 
     formatting_checks = [
-        AtsFormattingCheck(**check) for check in evaluate_ats_formatting(raw_text)
+        AtsFormattingCheck(**check) for check in evaluate_ats_formatting(scoring_text)
     ]
-    metric_count = len(METRIC_RE.findall(raw_text))
-    date_ranges = len(DATE_RANGE_RE.findall(raw_text))
+    metric_count = len(METRIC_RE.findall(scoring_text))
+    date_ranges = len(DATE_RANGE_RE.findall(scoring_text))
     action_lines = [
-        ln for ln in lines if any(re.search(rf"\b{v}\b", ln, re.I) for v in ACTION_VERBS)
+        ln for ln in scoring_lines if any(re.search(rf"\b{v}\b", ln, re.I) for v in ACTION_VERBS)
     ]
     skill_evidence_lines = [
         ln
@@ -133,12 +202,12 @@ def analyze_candidate_resume(
     ]
     highlights = [
         ln[:220]
-        for ln in lines
+        for ln in scoring_lines
         if METRIC_RE.search(ln) or ln in action_lines
     ][:5]
     education = [
         ln[:220]
-        for ln in lines
+        for ln in scoring_lines
         if re.search(
             r"\b(bachelor|master|b\.?tech|m\.?tech|b\.?e\.?|m\.?s\.?|ph\.?d|degree|university|certified|certification)\b",
             ln,
@@ -150,8 +219,8 @@ def analyze_candidate_resume(
     formatting_score = (
         min(len(sections_present), 4) / 4 * 10
         + (5 if email_match else 0)
-        + (5 if 250 <= len(raw_text) <= 20_000 else 2 if raw_text else 0)
-        + (5 if len(lines) >= 8 else len(lines) / 8 * 5)
+        + (5 if 250 <= len(scoring_text) <= 20_000 else 2 if scoring_text else 0)
+        + (5 if len(scoring_lines) >= 8 else len(scoring_lines) / 8 * 5)
     )
     completeness_score = (
         (5 if "summary" in sections_present else 0)
@@ -225,7 +294,7 @@ def analyze_candidate_resume(
         else:
             experience_ratio = min(total_years / 5.0, 1.0)
             experience_detail = f"{total_years:g} year(s) of experience stated."
-        semantic_ratio = min(semantic_similarity(jd, sanitized) / 0.45, 1.0)
+        semantic_ratio = min(semantic_similarity(jd, scoring_text) / 0.45, 1.0)
         formatting_ratio = resume_health / 100
 
         if required_skills:
@@ -368,6 +437,10 @@ def analyze_candidate_resume(
         )
     if rejection_reason:
         summary = rejection_reason + " " + summary
+    if len(raw_text) > max_resume_chars:
+        warnings.append(
+            f"Resume text was truncated to {max_resume_chars} characters in this response."
+        )
 
     return CandidateAnalyzeResponse(
         candidate_name=_parse_name(lines),
@@ -383,9 +456,11 @@ def analyze_candidate_resume(
             job_fit=job_fit_breakdown,
         ),
         matched_skills=matched,
+        matched_skill_evidence=_matched_skill_evidence(matched, scoring_lines),
         partial_skills=partial,
         missing_skills=missing,
         parsed_skills=parsed_skills,
+        resume_text=raw_text[:max_resume_chars],
         total_years_experience=total_years,
         experience_highlights=highlights,
         education=education,

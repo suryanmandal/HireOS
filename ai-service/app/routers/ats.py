@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
-from fastapi import APIRouter, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 from sqlalchemy import text
 
 from app.config import get_settings
@@ -15,7 +15,9 @@ from app.schemas.ats import (
     CandidateAnalyzeResponse,
     InterviewQuestion,
 )
+from app.services.auth import ALL_ROLES, require_roles
 from app.services.candidate_analysis import SCORING_VERSION, analyze_candidate_resume
+from app.services.rate_limit import check_rate_limit
 from app.services.document_parser import parse_document_bytes
 
 logger = logging.getLogger(__name__)
@@ -82,7 +84,11 @@ def _persist_screened_candidate(
         return None
 
 
-@router.post("/screen", response_model=AtsScreenResponse)
+@router.post(
+    "/screen",
+    response_model=AtsScreenResponse,
+    dependencies=[Depends(check_rate_limit), Depends(require_roles("recruiter"))],
+)
 async def screen_resume(
     job_description: str = Form(..., description="Target role description and requirements"),
     job_title: str = Form("Target Role", description="Role title"),
@@ -177,7 +183,11 @@ async def screen_resume(
     return response
 
 
-@router.post("/candidate-analyze", response_model=CandidateAnalyzeResponse)
+@router.post(
+    "/candidate-analyze",
+    response_model=CandidateAnalyzeResponse,
+    dependencies=[Depends(check_rate_limit), Depends(require_roles(*ALL_ROLES))],
+)
 async def analyze_candidate(
     job_title: str | None = Form(None, description="Optional target role title"),
     target_role: str | None = Form(None, description="Alias for job_title"),
@@ -216,4 +226,5 @@ async def analyze_candidate(
         resume_text=extracted_text,
         target_role=target_role or job_title,
         job_description=job_description,
+        max_resume_chars=settings.max_resume_chars,
     )

@@ -15,8 +15,12 @@ _INJECTION_RE = re.compile("|".join(_INJECTION_PATTERNS), re.IGNORECASE)
 
 # Bias & fairness guardrail: scrub demographic identifiers before scoring
 _DEMOGRAPHIC_PATTERNS = [
-    (re.compile(r"\b(?:gender|sex|marital status|religion|nationality|citizenship|date of birth|dob|age)\s*[:\-]\s*[^\n,;]+", re.I), "[REDACTED_DEMOGRAPHIC]"),
-    (re.compile(r"\b(?:mr\.|mrs\.|ms\.|miss)\s+", re.I), ""),
+    (re.compile(r"\b(?:gender|sex|marital status|religion|nationality|citizenship|date of birth|dob|age|race|ethnicity|sexual orientation|veteran status|disability(?: status)?|pronouns)\s*[:\-]\s*[^\n,;]+", re.I), "[REDACTED_DEMOGRAPHIC]"),
+    (re.compile(r"\b(?:mr\.|mrs\.|ms\.|miss|mx\.)\s+", re.I), ""),
+    (re.compile(r"\(\s*(?:he/him|she/her|they/them)(?:/his|/hers|/theirs)?\s*\)", re.I), ""),
+    # Age stated as "34 years old" must not be read as years of experience.
+    (re.compile(r"\b\d{1,3}\s*(?:years? old|y\.?o\.?)\b", re.I), "[REDACTED_ATTR]"),
+    (re.compile(r"\bage\s+\d{1,3}\b", re.I), "[REDACTED_ATTR]"),
     (re.compile(r"\b(?:male|female|non-binary|married|single|divorced|widowed)\b", re.I), "[REDACTED_ATTR]"),
 ]
 
