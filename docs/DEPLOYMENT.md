@@ -37,15 +37,19 @@ empty): `recruiter@hireos.io` / `Recruiter123!`,
 
 A blueprint is provided at [`render.yaml`](../render.yaml): two Docker web
 services (`hireos-node-api`, `hireos-ai-service`) and one PostgreSQL database
-(`hireos-db`), each web service health-checked at `/health`.
+(`hireos-db`) in the Singapore region, each web service health-checked at
+`/health`. All three use Render **free** plans: web services sleep when
+inactive (first request after idle can take about a minute) and the free
+database **expires 30 days after creation**. Upgrade the plans in
+`render.yaml` before relying on this deployment for real candidate data.
 
 1. Push this branch/repo to GitHub, then in Render choose
    **New → Blueprint** and select the repository. Render reads `render.yaml`.
 2. When prompted for `sync: false` values, enter:
-   - `JWT_SECRET`: generate with `openssl rand -hex 32` and enter the
-     **exact same value on both services** (node API signs tokens, AI
-     service verifies them with `AI_AUTH_REQUIRED=true`; production node
-     API refuses to boot with a secret under 32 characters).
+   - `JWT_SECRET`: nothing to enter. Render generates it on the node API
+     (`generateValue: true`) and the AI service copies the same value via
+     `fromService` (node API signs tokens, AI service verifies them with
+     `AI_AUTH_REQUIRED=true`).
    - `OPENAI_API_KEY` / `GEMINI_API_KEY` (AI service): leave blank to run
      key-free (see §4), or enter one key.
    - `AI_SERVICE_URL` (node API): optional today; set it to the AI service's
