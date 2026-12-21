@@ -1,4 +1,7 @@
-# HireOS full-product deployment blueprint (Render).
+# HireOS full-product deployment blueprint (Render, free plans).
+# Free web services sleep when inactive; the free PostgreSQL database
+# expires 30 days after creation. Upgrade plans before relying on this
+# deployment for real candidate data.
 #
 # Deploys the two backend services + a Render PostgreSQL database.
 # The Next.js frontend stays on Vercel (root directory: frontend); after this
@@ -16,12 +19,16 @@
 
 databases:
   - name: hireos-db
+    plan: free
+    region: singapore
     databaseName: hireos
     user: hireos
 
 services:
   - type: web
     name: hireos-node-api
+    plan: free
+    region: singapore
     runtime: docker
     rootDir: backend-node
     dockerfilePath: ./Dockerfile
@@ -33,8 +40,10 @@ services:
         fromDatabase:
           name: hireos-db
           property: connectionString
+      # Render generates this once; the AI service reads the same value
+      # via fromService below, so no manual secret entry is needed.
       - key: JWT_SECRET
-        sync: false # generate: openssl rand -hex 32 (min 32 chars)
+        generateValue: true
       - key: JWT_EXPIRES_IN
         value: 24h
       # Guest entry creates an ephemeral persisted user so public apply
@@ -62,6 +71,8 @@ services:
 
   - type: web
     name: hireos-ai-service
+    plan: free
+    region: singapore
     runtime: docker
     rootDir: ai-service
     dockerfilePath: ./Dockerfile
@@ -79,11 +90,14 @@ services:
       # For real LLM screening/RAG quality, set DEMO_MODE=false and provide
       # ONE of OPENAI_API_KEY / GEMINI_API_KEY below (both = primary+fallback).
       # Verify Node-issued Bearer JWTs + roles on every ATS/RAG endpoint.
-      # JWT_SECRET must be EXACTLY the same value entered for hireos-node-api.
+      # JWT_SECRET is copied from hireos-node-api via fromService.
       - key: AI_AUTH_REQUIRED
         value: "true"
       - key: JWT_SECRET
-        sync: false # same generated value as hireos-node-api
+        fromService:
+          name: hireos-node-api
+          type: web
+          envVarKey: JWT_SECRET
       - key: AI_RATE_LIMIT_PER_MINUTE
         value: "120"
       - key: DEMO_MODE
